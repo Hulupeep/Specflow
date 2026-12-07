@@ -10,7 +10,11 @@ The examples below use the current source checkout. Installed release capabiliti
 node /absolute/path/to/specflow-kit/bin/specflow.js init /absolute/path/to/project --runtime codex
 node /absolute/path/to/specflow-kit/bin/specflow.js update /absolute/path/to/project --runtime claude-code
 node /absolute/path/to/specflow-kit/bin/specflow.js doctor /absolute/path/to/project
+node /absolute/path/to/specflow-kit/bin/specflow.js kit-check [--json] [--root DIR]
+node /absolute/path/to/specflow-kit/bin/specflow.js kit-check --stamp /absolute/path/to/copied/Specflow
 ```
+
+`kit-check` compares the kit's commit with `refs/heads/main` of `https://github.com/Hulupeep/Specflow.git` (`SPECFLOW_KIT_REMOTE` overrides it). The kit's commit comes from, in order: the kit's own git checkout, a `.specflow-kit.json` stamp, the published package `gitHead`, or the `package.commit` that `update` records in `.specflow/duo/runtime-update/installed.json`. Exit 0 means current or ahead, 1 behind, diverged or unidentified, 2 the remote could not be reached. The remote sha is cached for 6 hours in `$XDG_CACHE_HOME/specflow/kit-check.json` (`SPECFLOW_KIT_CACHE` overrides it). Every `specflow` command and `scripts/duo-build.cjs` run the same check and print at most one stderr line; they never change stdout or the exit code. `SPECFLOW_KIT_CHECK=0` turns the warning off, and it is off under `NODE_ENV=test` unless `SPECFLOW_KIT_CHECK=1`.
 
 Choose the actual host, not a directory-name guess. Read [onboarding](onboarding.md) before changing an existing installation or active run.
 
@@ -40,6 +44,24 @@ Feature-build requires the current bound readiness record, relevant contracts an
 | `.specflow/STATE.md` | Re-entry context; not an approval authority |
 | Verification contract and owning receipts | Accepted checks, independent expected references and current execution |
 | Findings and trace | Unresolved concerns and the difference between maker claim and gate result |
+
+## Verify evidence record
+
+```sh
+node /absolute/path/to/specflow-kit/bin/specflow.js run verify \
+  --run-dir .specflow/runs/selected-slice --configuration-id local --environment ci
+```
+
+Every verify removes and rewrites two files in the run dir:
+
+| File | Content |
+|---|---|
+| `verify-evidence.json` | The verifier stage result as the owning verifier produced it, with `run_id`, `commit_sha` and `worktree` |
+| `evidence-record.json` | `record_add` (a HeyStax `record_add` payload: `record_type` `specflow.verify`, `title`, `fields`) and `card_check` (the `record_exists` check that matches it) |
+
+`fields` holds `run_id`, `verdict` (`pass`, `fail` or `blocked`), `failed_checks`, `skipped_checks`, `commit_sha`, `worktree` (`clean`, `dirty` or `unknown`; changes under `.specflow/` do not count), `evidence_path`, `evidence_sha256`, `verified_at` and `reason`. The verdict is `pass` only when the owning stage of that same invocation passed and still revalidates; a crash, a withdrawn acceptance, a failed check or a required skip writes `blocked` or `fail` over any earlier record. The suggested card check matches `run_id`, `verdict: pass`, `commit_sha` and `worktree: clean`, so a record from another run or commit does not satisfy it.
+
+To close a HeyStax card on it, a card owner sets `card_check` with `next_actions_check_set`, and the worker sends the `record_add` object, plus the card's `stax_id`, through the HeyStax `record_add` tool. HeyStax accepts only registered record types, and `specflow.verify` must be registered in HeyStax before that post succeeds.
 
 A stored result cannot recreate an owning verifier handle. Correctness, provenance, consistency, review status and integrated outcome stay separate. See [Gate D](gate-d.md), [the comparison schema](../CONTRACT-SCHEMA.md#independent-value-comparisons-70) and [synthetic corpus scope](outcome-corpus.md).
 

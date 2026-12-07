@@ -57,3 +57,7 @@ contracts:
     path: docs/contracts/feature-review.yml
   - id: feature_pr_handoff
     path: docs/contracts/feature_pr_handoff.yml
+  - id: feature_verify_evidence
+    path: docs/contracts/feature_verify_evidence.yml
+  - id: feature_kit_freshness
+    path: docs/contracts/feature_kit_freshness.yml

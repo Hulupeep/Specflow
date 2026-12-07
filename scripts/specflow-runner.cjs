@@ -2897,9 +2897,31 @@ function cli(argv = process.argv.slice(2)) {
     if (loop === 'status') {
       result = runStatus(opts);
     } else if (loop === 'verify') {
-      result = runVerifierStage({ ...opts, root: opts.repoRoot || process.cwd(), requiredMode: 'always', makerClaim: 'verification_requested' });
-      console.log(JSON.stringify(result, null, 2));
-      return result.gate === 'pass' ? 0 : 1;
+      // #346: every verify writes a fresh evidence record from the owning stage result.
+      const evidence = require('./verify-evidence-record.cjs');
+      const root = opts.repoRoot || process.cwd();
+      if (opts.runDir && !existsSync(opts.runDir)) {
+        // Same canonical blocked result and exit 1 as any unaccepted verify
+        // (feature_native_commands, feature_plugin_runtime); nothing is written.
+        const reason = `verification contract not accepted: missing run dir ${opts.runDir}`;
+        console.error(`specflow run verify: ${reason}`);
+        console.log(JSON.stringify({ status: 'blocked', required: true, gate: 'blocked', reason, evidence_record_path: null, evidence_verdict: 'blocked' }, null, 2));
+        return 1;
+      }
+      const runDir = verificationPaths(opts).baseDir;
+      evidence.clearPrevious(runDir);
+      try {
+        result = runVerifierStage({ ...opts, root, requiredMode: 'always', makerClaim: 'verification_requested' });
+      } catch (e) {
+        const crashed = evidence.writeVerifyEvidence({ runDir, root, error: e });
+        console.error(`specflow run failed: ${e.message}`);
+        console.error(`evidence record (blocked): ${crashed.recordPath}`);
+        return 1;
+      }
+      const written = evidence.writeVerifyEvidence({ runDir, root, result });
+      const verdict = written.record.record_add.fields.verdict;
+      console.log(JSON.stringify({ ...result, evidence_record_path: written.recordPath, evidence_verdict: verdict }, null, 2));
+      return result.gate === 'pass' && verdict === 'pass' ? 0 : 1;
     } else if (loop === 'gate-d') {
       result = opts.untilTerminal ? runUntilTerminal({ ...opts, loop }) : runLoop({ ...opts, loop });
       console.log(JSON.stringify(result, null, 2));

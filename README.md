@@ -57,6 +57,17 @@ node /absolute/path/to/specflow-kit/bin/specflow.js run trace \
 
 These commands inspect or advance the declared run; they do not manufacture acceptance, required backend access or permission. [How it works](docs/how-it-works.md) and the [command reference](docs/reference.md) explain the verifier lifecycle.
 
+`run verify` also writes `evidence-record.json` in the run dir: the owning verifier's verdict, failed and skipped required checks, commit sha and evidence path, shaped for a HeyStax `record_exists` card check. See [verify evidence record](docs/reference.md#verify-evidence-record).
+
+Check that the kit you run is not behind origin/main, and stamp a kit you copy into another repository:
+
+```sh
+node /absolute/path/to/specflow-kit/bin/specflow.js kit-check
+node /absolute/path/to/specflow-kit/bin/specflow.js kit-check --stamp /absolute/path/to/copied/Specflow
+```
+
+Every `specflow` command and the installed `scripts/duo-build.cjs` print one stderr line when the kit is behind origin/main or cannot be identified. Set `SPECFLOW_KIT_CHECK=0` to turn it off.
+
 ## Use as a Claude Code plugin
 
 The full plugin is `specflow`; the separate `specflow-improve` entry is the thin

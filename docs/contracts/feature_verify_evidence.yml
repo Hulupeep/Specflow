@@ -1,0 +1,23 @@
+contract_meta:
+  id: feature_verify_evidence
+  version: 1
+  created_from_spec: "GitHub #346"
+  covers_reqs: [AC-1, AC-2, AC-3, AC-4, AC-5, AC-6]
+  owner: specflow-core
+llm_policy:
+  enforce: true
+  llm_may_modify_non_negotiables: false
+  override_phrase: "override_contract: feature_verify_evidence"
+invariants:
+  - id: I-VEVID-001
+    rule: "The evidence record verdict is pass only when the owning verifier stage of the same verify invocation returned gate pass and still revalidates as current. Provider prose, exit codes, saved or copied result JSON never produce a pass."
+  - id: I-VEVID-002
+    rule: "A pass record lists no failed and no skipped required checks. A required check that neither passed nor failed is listed in skipped_checks and forces a non-pass verdict."
+  - id: I-VEVID-003
+    rule: "Every verify invocation removes and rewrites evidence-record.json and verify-evidence.json. A crash, a withdrawn acceptance or a failed check never leaves an earlier pass record in place."
+  - id: I-VEVID-004
+    rule: "The record binds to its run and code through run_id, commit_sha, worktree state and the sha256 of the evidence file, and the suggested record_exists card check matches on run_id, verdict pass, commit_sha and a clean worktree."
+test_hooks:
+  tests:
+    - file: tests/contracts/verify-evidence-record.test.js
+    - file: tests/contracts/plugin-runtime.test.js
