@@ -39,3 +39,6 @@ samples/mindsplit/node_modules
 
 # Private native runtime reports and logs
 .specflow/runs/
+
+# Release stamp written by prepack (#349)
+/.specflow-kit.json

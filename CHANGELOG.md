@@ -1,7 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.12.2 (2026-12-08)
 
+- `specflow run verify` writes `evidence-record.json` next to the full `verify-evidence.json`: a HeyStax
+  `record_add` payload (`record_type: specflow.verify`) with run id, verdict, failed and skipped required checks,
+  commit, worktree state and evidence hash, plus the `record_exists` card check that matches a pass. A pass is
+  written only when the owning verifier passed in the same invocation. HeyStax must register the record type
+  before it accepts the record (tabstax#1682). (#346)
+- `specflow kit-check` and a one-line stderr warning on every `specflow` command and `scripts/duo-build.cjs` when
+  the kit is behind. Git checkouts and stamped copies compare with origin/main; a kit installed from npm, and a
+  runtime installed from one, compares with the latest published release. `SPECFLOW_KIT_CHECK=0` turns it off.
+  (#347, #349)
+- Duo peer review: bounded per-file reading plans, bounded reads per step with orphan findings carried, remote CI
+  evidence scoped to relevance and the pushed head, verifiable CI log digests, per-row citation repair, and an
+  unfinished peer review reported as a protocol failure instead of a verdict. (#332 to #343)
 - Reader-facing stories get the **busy reader** persona and a **real-sample gate**: `specflow-simulate` runs the
   last N (>= 10) real stored items through the new code and records a table (first line seen, pinged?, what must I
   do?, pass) for the PR, with redacted or synthetic committed fixtures. The loop selector routes message and

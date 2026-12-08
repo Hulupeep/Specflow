@@ -1,7 +1,7 @@
 contract_meta:
   id: feature_kit_freshness
-  version: 1
-  created_from_spec: "GitHub #347"
+  version: 2
+  created_from_spec: "GitHub #347, #349"
   covers_reqs: [AC-1, AC-2, AC-3, AC-4, AC-5, AC-6, AC-7, AC-8, AC-9]
   owner: specflow-core
 llm_policy:
@@ -15,7 +15,10 @@ invariants:
     rule: "A kit is reported current only when its identified commit (git checkout HEAD, kit stamp, published package gitHead or installed runtime record) equals the remote main sha, or main is an ancestor of it. A kit whose commit cannot be identified is reported unknown_kit, never current."
   - id: I-KIT-003
     rule: "A remote that fails or times out is reported unreachable and produces no warning. Failed lookups are never cached and never treated as current or behind."
+  - id: I-KIT-004
+    rule: "A released kit (a packed kit carrying a release stamp, or a runtime installed from one) is compared with the latest version published to the npm registry, never with origin/main. It is behind only when its version is lower than the published latest; unreleased commits on main never make it stale. A failed or malformed registry answer is unreachable, silent and not cached."
 test_hooks:
   tests:
     - file: tests/scripts/kit-freshness.test.js
+    - file: tests/scripts/kit-freshness-release.test.js
     - file: tests/scripts/duo-runtime-pinning.test.js
