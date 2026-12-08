@@ -84,6 +84,8 @@ Right: `docs/contracts/feature_my_feature.yml`
 | Contract | Protects | Rules |
 |----------|----------|-------|
 | `feature_pr_handoff` | Complete durable PR draft before handoff, preserving evidence and release authority | I-PRBODY-001 through I-PRBODY-003 |
+| `feature_verify_evidence` | Verify writes an owning-verifier evidence record a HeyStax record_exists check can match | I-VEVID-001 through I-VEVID-004 |
+| `feature_kit_freshness` | Stderr-only warning when the kit in use is behind origin/main | I-KIT-001 through I-KIT-003 |
 | `feature_native_hooks` | Exact-session native owning gates, fresh checks and pre-dispatch controls | I-NATIVE-HOOK-001 through I-NATIVE-HOOK-004 |
 | `feature_native_commands` | Native structured command dispatch and canonical gate authority | I-NATIVE-CMD-001 through I-NATIVE-CMD-003 |
 | `feature_native_plugin` | Native root/catalog identity, retained role rules and actual loaded proof | I-NATIVE-001 through I-NATIVE-004 |

@@ -32,6 +32,11 @@ const COMMANDS = {
     desc: 'Read-only local installation, ownership, runtime and gate-capability diagnostics',
     run: args => { process.exitCode = require('../scripts/specflow-doctor.cjs').cli(args, SPECFLOW_ROOT); },
   },
+  'kit-check': {
+    usage: 'specflow kit-check [--json] [--root DIR] | --stamp DIR',
+    desc: 'Report whether this Specflow kit is behind origin/main; --stamp records this checkout\'s commit in a copied kit',
+    run: args => { process.exitCode = require('../scripts/kit-freshness.cjs').cli(args, SPECFLOW_ROOT); },
+  },
   setup: {
     usage: 'specflow setup [target-dir] --runtime auto|codex|claude-code [--json] [--replace-routing]',
     desc: 'Run public init and strict verification against the same target, reporting both outcomes',
@@ -288,6 +293,9 @@ function execSilent(cmd) {
 // --- CLI entry point ---
 
 const [command, ...args] = process.argv.slice(2);
+
+// #347: one stderr line when this kit is behind origin/main. Never blocks.
+if (command !== 'kit-check') require('../scripts/kit-freshness.cjs').warn({ root: SPECFLOW_ROOT });
 
 if (!command || command === 'help' || command === '--help' || command === '-h') {
   console.log('\nSpecflow — Specs that enforce themselves.\n');

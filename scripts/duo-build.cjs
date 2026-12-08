@@ -1146,4 +1146,8 @@ function cli(args, root = process.cwd(), facade = 'duo') {
   } catch (e) { console.error(`Outcome advanced: blocked\nCurrent blocker: ${e.message}\nNext action: inspect eligibility and retained evidence; diagnose the concrete cause before retrying; preserve history and explicit owner ceilings`); return 2; }
 }
 module.exports = { validateReviewCoverage, citationRepair, instructionCitationRepair, ciLogDigest, verifyCiLogDigest, createCiDigest, validateAssessmentReasons, remoteCi, remoteBranch, readingPlan, planReads, requestText, readBudget, providerSchema, migrateReview, recordScopedInterruption, recoverReview, beginRouting, cease, eligibility, configureTypesafe, inspect, resume, release, indexGoal, finish, capture, status, start, review, check, invocation, validateReview, manifest, applicableInstructions, fingerprint, load, cli, schema };
-if (require.main === module) process.exitCode = cli(process.argv.slice(2));
+if (require.main === module) {
+  // #347: warn on stderr when this kit (or the kit that installed it) is behind origin/main.
+  try { require('./kit-freshness.cjs').warn({ root: path.resolve(__dirname, '..') }); } catch { /* never block the helper */ }
+  process.exitCode = cli(process.argv.slice(2));
+}

@@ -1,0 +1,21 @@
+contract_meta:
+  id: feature_kit_freshness
+  version: 1
+  created_from_spec: "GitHub #347"
+  covers_reqs: [AC-1, AC-2, AC-3, AC-4, AC-5, AC-6, AC-7, AC-8, AC-9]
+  owner: specflow-core
+llm_policy:
+  enforce: true
+  llm_may_modify_non_negotiables: false
+  override_phrase: "override_contract: feature_kit_freshness"
+invariants:
+  - id: I-KIT-001
+    rule: "The kit freshness check never blocks a command and never changes its stdout or exit code. It writes at most one warning line to stderr, and SPECFLOW_KIT_CHECK=0 turns it off without any git or network call."
+  - id: I-KIT-002
+    rule: "A kit is reported current only when its identified commit (git checkout HEAD, kit stamp, published package gitHead or installed runtime record) equals the remote main sha, or main is an ancestor of it. A kit whose commit cannot be identified is reported unknown_kit, never current."
+  - id: I-KIT-003
+    rule: "A remote that fails or times out is reported unreachable and produces no warning. Failed lookups are never cached and never treated as current or behind."
+test_hooks:
+  tests:
+    - file: tests/scripts/kit-freshness.test.js
+    - file: tests/scripts/duo-runtime-pinning.test.js
