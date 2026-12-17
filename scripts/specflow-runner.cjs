@@ -2019,12 +2019,12 @@ function buildAdapterCommand(policy, promptPath) {
   return { command: policy.command, args: policy.args || [] };
 }
 
-function commandExists(command) {
+function commandExists(command, { cwd, env }) {
   if (process.platform === 'win32') {
-    return spawnSync('where', [command], { stdio: 'ignore' }).status === 0;
+    return spawnSync('where', [command], { cwd, env, stdio: 'ignore' }).status === 0;
   }
   const escaped = String(command).replace(/'/g, "'\\''");
-  return spawnSync(`command -v '${escaped}'`, { shell: true, stdio: 'ignore' }).status === 0;
+  return spawnSync(`command -v '${escaped}'`, { shell: true, cwd, env, stdio: 'ignore' }).status === 0;
 }
 
 function containsForbiddenAction(text, neverWithoutHuman = []) {
@@ -2242,7 +2242,7 @@ function runAdapter(policy, options = {}) {
     return { status: 'dry_run', entry: { ...baseEntry, stop_reason: 'dry_run' }, planned };
   }
 
-  if (policy.provider !== 'fake' && !commandExists(planned.command)) {
+  if (policy.provider !== 'fake' && !commandExists(planned.command, options)) {
     return {
       status: 'adapter_unavailable',
       entry: {
