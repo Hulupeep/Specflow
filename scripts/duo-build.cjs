@@ -227,6 +227,27 @@ schema.properties.diagnostics = records({ observation: { type: 'string' }, evide
 function specificationRecord(root, context) {
   return context.specification?.record ? json(safe(root, context.specification.record)) : null;
 }
+function validateScopedFindingResolutions(openFindings, resolutions, evidence, inspected, genericResolutions = []) {
+  const ids = openFindings.map(finding => finding.id);
+  if (!Array.isArray(resolutions) || resolutions.length !== ids.length ||
+      new Set(resolutions.map(row => row.id)).size !== ids.length ||
+      resolutions.some(row => !ids.includes(row.id)))
+    throw Error('Scoped peer must disposition every retained open finding exactly once');
+  for (const row of resolutions) {
+    if (!['open', 'resolved'].includes(row.status) || !row.reason?.trim() || !Array.isArray(row.evidence))
+      throw Error(`Invalid scoped finding disposition: ${row.id}`);
+    if (row.status === 'resolved' && !row.evidence.length)
+      throw Error(`Scoped finding closure needs current submitted evidence: ${row.id}`);
+    if (row.evidence.some(file => !evidence.includes(file) || !inspected.includes(`tree/${file}`)))
+      throw Error(`Scoped finding disposition cites unread or unsubmitted evidence: ${row.id}`);
+  }
+  for (const row of resolutions) {
+    const generic = genericResolutions.find(item => item.id === row.id);
+    if (generic && ((row.status === 'open') !== (generic.status === 'open')))
+      throw Error(`Inconsistent scoped and generic finding dispositions: ${row.id}`);
+  }
+  return resolutions;
+}
 function requireSpecification(root, context, operation) {
   const kind = context.workKind || 'implementation';
   if (!['preparation', 'implementation', 'experiment'].includes(kind)) throw Error('Unknown Duo workKind; use preparation, implementation or experiment');
@@ -373,6 +394,32 @@ function citationRepair(result, request, access) {
     const issue = row.evidence.length ? `cites ${bad.join(', ')}, not a read batch.evidence path` : 'closed without a batch.evidence citation';
     row.status = 'open'; row.evidence = row.evidence.filter(evidenceOk); note(row, issue);
     repairs.push({ kind: 'resolution', id: row.id, repair: 'downgraded', from: 'closed', to: 'open', issue });
+  }
+  // Scoped dispositions (tabstax specification_resolutions) follow the same rule and
+  // stay consistent with the generic resolutions they mirror.
+  const scoped = Array.isArray(result.specification_resolutions) ? result.specification_resolutions : [];
+  for (const row of scoped) {
+    if (!row) continue;
+    fixEvidence(row, 'specification_resolution', row.id);
+    const bad = row.evidence.filter(p => !evidenceOk(p));
+    row.evidence = row.evidence.filter(evidenceOk);
+    if (row.status === 'resolved' && !row.evidence.length) {
+      const issue = bad.length ? `cites ${bad.join(', ')}, not a read batch.evidence path` : 'resolved without a batch.evidence citation';
+      row.status = 'open'; note(row, issue);
+      repairs.push({ kind: 'specification_resolution', id: row.id, repair: 'downgraded', from: 'resolved', to: 'open', issue });
+    } else if (bad.length) repairs.push({ kind: 'specification_resolution', id: row.id, repair: 'dropped', issue: `cites ${bad.join(', ')}, not a read batch.evidence path` });
+  }
+  for (const row of scoped) {
+    const generic = (result.resolutions || []).find(r => r?.id === row.id);
+    if (!generic) continue;
+    // Only a helper downgrade is mirrored; a peer's own contradiction stays a protocol error.
+    if (row.status === 'open' && generic.status === 'closed' && repairs.some(r => r.kind === 'specification_resolution' && r.id === row.id && r.repair === 'downgraded')) {
+      generic.status = 'open'; note(generic, 'its scoped disposition was downgraded');
+      repairs.push({ kind: 'resolution', id: generic.id, repair: 'downgraded', from: 'closed', to: 'open', issue: 'its scoped disposition was downgraded' });
+    } else if (row.status === 'resolved' && generic.status === 'open' && repairs.some(r => r.kind === 'resolution' && r.id === row.id && r.repair === 'downgraded')) {
+      row.status = 'open'; note(row, 'its generic resolution was downgraded');
+      repairs.push({ kind: 'specification_resolution', id: row.id, repair: 'downgraded', from: 'resolved', to: 'open', issue: 'its generic resolution was downgraded' });
+    }
   }
   return repairs;
 }
@@ -932,6 +979,18 @@ function reviewLocked(root, dir, state, batch, invoke) {
       nonblockingEvidence.items.enum = batch.evidence;
       const journal = scopedReviews.load(root, scopedRecord.issue.number);
       request.specification_review.prior_findings = journal.reviews[state.context.specification.targetTier]?.at(-1)?.findings || [];
+      // Consumers with an explicit preparation index use scoped finding dispositions.
+      if (state.context.preparationCriteria !== undefined) {
+        const selected = state.context.preparationCriteria;
+        if (!Array.isArray(selected) || !selected.length || new Set(selected).size !== selected.length ||
+            selected.some(id => !Object.hasOwn(state.criteria, id))) throw Error('Invalid indexed preparationCriteria');
+        request.specification_review.open_findings = request.specification_review.prior_findings.filter(f => f.status === 'open');
+        reviewSchema.required.push('specification_resolutions');
+        reviewSchema.properties.specification_resolutions = records({
+          id: {type: 'string'}, status: {type: 'string', enum: ['open', 'resolved']},
+          evidence: textList, reason: {type: 'string'}
+        });
+      }
       request.specification_review.gates = (scopedRecord.profile?.gates || []).map(definition => {
         const gate = journal.gates?.[definition.id];
         if (!gate || gate.scope !== tierPolicy.inputHash(scopedRecord) || !batch.evidence.includes(gate.evidence.path)) throw Error(`Missing current submitted gate evidence: ${definition.id}`);
@@ -939,7 +998,7 @@ function reviewLocked(root, dir, state, batch, invoke) {
         return {...gate,evidence:[gate.evidence]};
       });
     }
-    for (const field of ['assessments', 'resolutions', 'typesafe_dispositions']) if (reviewSchema.properties[field]) reviewSchema.properties[field].items.properties.evidence.items.enum = batch.evidence;
+    for (const field of ['assessments', 'resolutions', 'typesafe_dispositions', 'specification_resolutions']) if (reviewSchema.properties[field]) reviewSchema.properties[field].items.properties.evidence.items.enum = batch.evidence;
     reviewSchema.properties.diagnostics.items.properties.evidence.items.enum = [...new Set([...batch.evidence, 'diff.patch', 'index.patch', 'commits.txt', 'manifest.json'])];
     write(path.join(round, 'schema.json'), reviewSchema);
     request.review_method=assignment?'fresh-native':'duo';request.review_purpose='preparation';
@@ -951,7 +1010,8 @@ function reviewLocked(root, dir, state, batch, invoke) {
     const githubExample = github ? `Permitted GitHub starting command: gh repo view ${github.repository} --json nameWithOwner,defaultBranchRef\nUse gh issue view NUMBER --repo ${github.repository} --json title,body and gh pr view NUMBER --repo ${github.repository} --json state,headRefOid,baseRefName,statusCheckRollup for relevant issues/PRs. Each is a separate Bash call; no shell suffix. Do not pass --repo to auth status or repo view.\n` : '';
     const scopePrompt = request.specification_review ? '\nReview only the specification_review tier/scope and relevant shared decisions. Preserve every specification_review.prior_findings obligation: invalid deferrals require a material native finding or a valid evidenced future-only disposition, never omission. Do not demand detail for unrelated future slices. For every blocking findings ID return exactly one specification_findings row with severity and origin. Repair-induced attribution requires repair_evidence pointing to a successfully inspected submitted evidence path proving the previous fix; otherwise report unknown. Over half of new material findings induced by repairs escalates. Return specification_nonblocking for P2 warnings and proposed deferrals. specification_nonblocking evidence must use exact paths from batch.evidence, each independently opened under tree/; source files can support the basis in prose but cannot replace submitted raw evidence. Deferral requires inspected evidence, future-only impact, nonimpact rationale, owner issue and reconsideration trigger; unknown/current material impact blocks. Do not weaken acceptance or hide a blocker as a deferral. This is separate from Duo product repair limits. Promotion is a subsequent builder action, not a preparation acceptance criterion or peer next_step. When every indexed preparation criterion and gate is verified and no findings or instructions remain open, return direction.assessment complete and an empty next_steps array; the builder runs finish and then specification promote.\n' : '';
     const roleNotice=assignment?'Fresh-native SAME-HOST role review, NOT Duo verification. The kernel keeps all existing acceptance, native content receipt, scope and gate checks.\n':'';
-    const fullPrompt = roleNotice + readingPlan(round, requiredReads, transportBuilder, readPlan) + checklist + githubExample + prompt + direction.prompt + actions.prompt + scopePrompt;
+    const fullPrompt = roleNotice + readingPlan(round, requiredReads, transportBuilder, readPlan) + checklist + githubExample + prompt + direction.prompt + actions.prompt + scopePrompt +
+      (request.specification_review?.open_findings ? '\nDisposition every specification_review.open_findings ID once in specification_resolutions. Keep it open unless independently read submitted evidence proves closure.\n' : '');
     write(path.join(round, 'prompt.txt'), fullPrompt);
     if (fingerprint(root, extras) !== before) throw Error('Source changed while snapshot was captured');
     const requestedModel=assignment?.reviewer_model || state.context.specification?.reviewerModel || null;
@@ -966,7 +1026,7 @@ function reviewLocked(root, dir, state, batch, invoke) {
     const beforeCallControl = state.reviewControl && structuredClone(state.reviewControl);
     try {
       if (state.reviewControl) continuation.beforeCall(state.reviewControl,refs=>validateRecovery(root,refs));
-      if (state.context.specification?.targetTier) record.scopedReservation = scopedReviews.begin(root, specificationRecord(root, state.context), state.context.specification.targetTier, state.builder, {criteria:Object.keys(state.criteria),ownerRun:state.id,reviewAssignment:assignment,evidenceFingerprint:hash(JSON.stringify({snapshot:before,criteria:[...batch.criteria].sort(),evidence:evidenceHashes}))});
+      if (state.context.specification?.targetTier) record.scopedReservation = scopedReviews.begin(root, specificationRecord(root, state.context), state.context.specification.targetTier, state.builder, {criteria:Object.keys(state.criteria),ownerRun:state.id,indexedReview:!!request.specification_review.open_findings,reviewAssignment:assignment,evidenceFingerprint:hash(JSON.stringify({snapshot:before,criteria:[...batch.criteria].sort(),evidence:evidenceHashes}))});
     } catch (error) { if (beforeCallControl) state.reviewControl=beforeCallControl; throw error; }
     // The reservation is a trusted control write after the frozen peer snapshot.
     // Check every other source field, then fence edits made during the peer call
@@ -1049,7 +1109,12 @@ function reviewLocked(root, dir, state, batch, invoke) {
         if (findings.some(f=>f.id===item.id) || !item.evidence?.length || new Set(item.evidence).size!==item.evidence.length || item.evidence.some(f=>!batch.evidence.includes(f))) throw Error('Nonblocking classification requires a distinct ID and unique inspected submitted evidence');
         findings.push({id:item.id,basis:item.basis,action:item.action,severity:item.kind==='P2'?'P2':'SERIOUS',status:item.kind==='P2'?'open':'deferred',impact:item.impact,origin:'original',evidence:item.evidence.map(ref),deferral:item.kind==='deferred'?{nonimpact:item.nonimpact,ownerIssue:item.owner_issue,trigger:item.trigger,evidence:item.evidence.map(ref)}:null});
       }
-      for (const closure of result.resolutions.filter(r => r.status === 'closed')) {
+      const indexedReview = !!request.specification_review.open_findings;
+      const closures = indexedReview
+        ? validateScopedFindingResolutions(request.specification_review.open_findings, result.specification_resolutions,
+            batch.evidence, result.inspected, result.resolutions).filter(row => row.status === 'resolved')
+        : result.resolutions.filter(row => row.status === 'closed');
+      for (const closure of closures) {
         const previous = prior?.findings?.find(f => f.id === closure.id);
         // An explicit same-round disposition must be classified once. In
         // particular, a valid re-deferral must not also become a resolved copy.

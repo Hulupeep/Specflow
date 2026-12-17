@@ -64,7 +64,7 @@ function extendLimits(root, record, tier, input) {
   if (!['contracted','build-ready'].includes(tier)) throw Error('Unknown review tier');
   return change(root,record.issue.number,state=>{const result=continuation.extend(control(state,tier,record.profile?.reviewPolicy),input);state.events.push({kind:'review-limit-extension',tier,...result});return result;});
 }
-function begin(root, record, tier, builder, {criteria = [], ownerRun = null, evidenceFingerprint = null, reviewAssignment = null} = {}) {
+function begin(root, record, tier, builder, {criteria = [], ownerRun = null, evidenceFingerprint = null, reviewAssignment = null, indexedReview = false} = {}) {
   if (!['contracted', 'build-ready'].includes(tier)) throw Error('Thin work has no automatic adversary or pre-flight round');
   if (!['codex', 'claude-code'].includes(builder)) throw Error('Unknown review builder');
   if(reviewAssignment){
@@ -81,6 +81,7 @@ function begin(root, record, tier, builder, {criteria = [], ownerRun = null, evi
     if (previous?.outcome === 'escalated') throw Error('Repair-induced findings require escalation, not another automatic review');
     if (previous?.scope === scope && (!evidenceFingerprint || previous.evidenceFingerprint === evidenceFingerprint) && rounds.at(-1)?.status !== 'protocol_failed' && !rounds.at(-1)?.citationRepair?.length && !continuation.pending(c).length) throw Error('No new evidence or scope change since the last review; stop instead of repeating it');
     const reservation = { id: crypto.randomUUID(), tier, number: record.issue.number, scope, builder, criteria, ownerRun, evidenceFingerprint, findings:structuredClone(previous?.findings || []), gateIds:(record.profile?.gates || []).map(g=>g.id), at: new Date().toISOString(), status: 'pending' };
+    if (indexedReview) reservation.indexedReview = true;
     if(reviewAssignment){reservation.reviewAssignment=reviewAssignment;reservation.reviewMethod='fresh-native';reservation.reviewPurpose='preparation';}
     continuation.beforeCall(c,refs=>validateRecovery(root,refs));
     rounds.push(reservation);
@@ -147,6 +148,7 @@ function complete(root, reservation, report) {
     result.errors.push(...evidenceErrors);
     if (report.readinessComplete !== true) result.errors.push('Scoped preparation acceptance is incomplete; batch acceptance is not promotion');
     if (report.nativeOutcome !== 'accepted') result.errors.push('Native peer did not accept the reviewed scope');
+    if (round.indexedReview && report.identity?.mode !== 'live') result.errors.push('Scoped review requires a live independent peer');
     if(round.reviewMethod==='fresh-native'){
       assignments.validate(root,round.reviewAssignment);
       if(report.identity?.method!=='fresh-native'||report.identity?.purpose!=='preparation'||!assignments.owns(report.reviewProof,round,report)){
