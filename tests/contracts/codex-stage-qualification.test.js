@@ -55,3 +55,15 @@ test('native process receipt binds the approved argv to observed response and us
     fs.rmSync(dir,{recursive:true,force:true});
   }
 });
+
+test('wire metadata survives native JSONL omissions while the raw response stays private', () => {
+  const prefix = '2026-12-17T00:00:00Z TRACE codex_api::sse::responses: SSE event: ';
+  const event = {type:'response.completed', response:{id:'gen-123',model:'served',provider:'host',
+    output:['private payload'],usage:{cost:0}}};
+  const trace = q.transportReceipt(prefix+JSON.stringify(event)+'\nnormal diagnostic');
+  expect(trace.stderr).toBe('normal diagnostic');
+  expect(JSON.stringify(trace)).not.toContain('private payload');
+  expect(q.observed([],trace.response)).toMatchObject({effective_model:'served',effective_provider:'host',
+    provider_response_id:'gen-123',estimated_cost_usd:0});
+  expect(q.transportReceipt('tool output: '+prefix+JSON.stringify(event)).response).toBeNull();
+});

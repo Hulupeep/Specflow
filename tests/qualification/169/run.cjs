@@ -45,7 +45,7 @@ for (const [provider, model] of Object.entries(cohorts)) {
       {input:output, timeout:3000}).status === 0;
     rows.push({started_at:new Date(start).toISOString(), stage:'5_impl', task:task.id, provider, requested_model:model, requested_endpoint:r.requested_endpoint,
       effective_model:r.effective_model, effective_provider:r.effective_provider, effective_endpoint:r.effective_endpoint,
-      input_tokens:r.input_tokens, output_tokens:r.output_tokens,total_tokens:r.total_tokens,
+      provider_response_id:r.provider_response_id ?? null, input_tokens:r.input_tokens, output_tokens:r.output_tokens,total_tokens:r.total_tokens,
       estimated_cost_usd:r.estimated_cost_usd,elapsed_ms:Date.now()-start, provider_elapsed_ms:r.elapsed_ms,
       status:result.status, stop_reason:r.stop_reason, admission_exit_code:r.admission_exit_code ?? null,
       exit_code:r.exit_code ?? null, oracle:checked ? oracle : null,

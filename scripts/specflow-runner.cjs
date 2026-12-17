@@ -2307,13 +2307,16 @@ function runAdapter(policy, options = {}) {
       // run inside a delegated worktree with a scrubbed environment.
       ...(options.cwd ? { cwd: options.cwd } : {}),
       ...(options.env ? { env: options.env } : {}),
-      ...(policy.codex_provider === 'ollama' ? { env: { ...(options.env || process.env),
-        OLLAMA_HOST: 'http://127.0.0.1:11434', CODEX_OSS_BASE_URL: 'http://127.0.0.1:11434/v1' } } : {}),
+      ...(policy.codex_provider ? { env: { ...(options.env || process.env),
+        RUST_LOG: 'codex_api::sse::responses=trace', NO_COLOR:'1',
+        ...(policy.codex_provider === 'ollama' ? { OLLAMA_HOST: 'http://127.0.0.1:11434',
+          CODEX_OSS_BASE_URL: 'http://127.0.0.1:11434/v1' } : {}) } } : {}),
     });
   }
 
   const stdout = result.stdout || '';
-  const stderr = result.stderr || '';
+  const wire = policy.codex_provider ? qualification.transportReceipt(result.stderr || '') : null;
+  const stderr = wire?.stderr ?? (result.stderr || '');
   writeFileSync(policy.transcript_path, stdout + (stderr ? `\n${stderr}` : ''), 'utf8');
 
   const parsed = parseProviderEvents(policy.provider, policy.bounded_fallback || policy.codex_provider ? stdout : `${stdout}\n${stderr}`);
@@ -2321,13 +2324,13 @@ function runAdapter(policy, options = {}) {
     elapsed_ms: Date.now() - startedAt,
     session_id: parsed.session_id,
     effective_model: parsed.effective_model || UNKNOWN,
-    ...(policy.codex_provider ? qualification.observed(parsed.events) : {}),
     fallback_refusal_reason: parsed.fallback_refusal_reason || null,
     usage: Object.keys(parsed.usage || {}).length ? parsed.usage : null,
     input_tokens: parsed.usage?.input_tokens ?? null,
     output_tokens: parsed.usage?.output_tokens ?? null,
     total_tokens: parsed.usage?.total_tokens ?? null,
     estimated_cost_usd: parsed.usage?.estimated_cost_usd ?? null,
+    ...(policy.codex_provider ? qualification.observed(parsed.events, wire.response) : {}),
   };
   const forbidden = forbiddenFromProviderEvents(parsed, policy.never_without_human, policy.denied_tools);
   if (forbidden) {
