@@ -400,3 +400,27 @@ Role coverage and route integrity are validated against the actual loop stages
 before a managed provider is invoked. Mechanical gates need no model route. The
 critic policy exists independently of an implementation review rail; #54 adds the
 actual `5_review` rail. No dead `feature-build.review` route is shipped.
+
+### Opt-in stage-split qualification
+
+`templates/adapter-policies/claude-split-qualification.yml` maps discovery to
+Opus, implementation to Sonnet and the native read-only review rail to a fresh
+Opus process. Its API routes require explicit operator-supplied positive
+`max_budget_usd` amounts and run-scoped confirmation. Copy it to a qualification
+worktree and supply the granted per-invocation limits before selecting it with
+`--adapter-routing`. The shipped example has no executable budget. Historical
+native receipts for these model IDs are in `evidence/improve-worker/core-result.json`.
+Qualification on a new builder needs fresh receipts and independent verification.
+
+The implementer's `bounded_fallback: true` permits its named alternate in the
+same Claude CLI invocation under the same cap. The runner reserves the stage
+before launch. After interruption or a concurrent resume, inspect the existing
+reservation and transcript. If the stage produced its required artifact, submit
+its hash-bound stage evidence to the owning gate. An incomplete stage stays
+pending reconciliation. The reservation grants one invocation per run and stage.
+Individual per-invocation caps require a separately authorized aggregate trial
+budget. The reviewer has its own confirmation, read-only snapshot and gate.
+
+Run `npm test -- --runInBand bounded-stage-routing` for the offline baseline,
+split, overload, interruption and attribution checks. The subprocess fixture
+receives only its private executable directory on PATH.
