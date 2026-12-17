@@ -43,7 +43,7 @@ for (const [provider, model] of Object.entries(cohorts)) {
     const checked = output !== null && result.status === 'gate_rerun_required';
     const oracle = checked && spawnSync('python3',[path.join(__dirname,'oracle.py'), task.id],
       {input:output, timeout:3000}).status === 0;
-    rows.push({task:task.id, provider, requested_model:model, requested_endpoint:r.requested_endpoint,
+    rows.push({started_at:new Date(start).toISOString(), stage:'5_impl', task:task.id, provider, requested_model:model, requested_endpoint:r.requested_endpoint,
       effective_model:r.effective_model, effective_provider:r.effective_provider, effective_endpoint:r.effective_endpoint,
       input_tokens:r.input_tokens, output_tokens:r.output_tokens,total_tokens:r.total_tokens,
       estimated_cost_usd:r.estimated_cost_usd,elapsed_ms:Date.now()-start, provider_elapsed_ms:r.elapsed_ms,

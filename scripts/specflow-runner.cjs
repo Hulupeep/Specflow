@@ -2222,14 +2222,14 @@ function forbiddenFromProviderEvents(parsed, neverWithoutHuman = [], deniedTools
 function runAdapter(policy, options = {}) {
   const planned = buildAdapterCommand(policy, options.promptPath);
   const baseEntry = {
-    ...qualification.receipt(policy),
     stage: options.stage || 'agent_action_required',
     provider: policy.provider,
     policy_id: policy.id || null,
     role: policy.role || null,
     effort: policy.effort || null,
     requested_model: policy.requested_model || null,
-    effective_model: policy.effective_model || UNKNOWN,
+    effective_model: policy.codex_provider ? UNKNOWN : policy.effective_model || UNKNOWN,
+    ...qualification.receipt(policy),
     fallback_model: policy.fallback_model || null,
     fallback_refusal_reason: policy.fallback_refusal_reason || null,
     ...adapterSpend.resolve(policy),
@@ -2318,10 +2318,10 @@ function runAdapter(policy, options = {}) {
 
   const parsed = parseProviderEvents(policy.provider, policy.bounded_fallback || policy.codex_provider ? stdout : `${stdout}\n${stderr}`);
   const providerMetadata = {
-    ...(policy.codex_provider ? qualification.observed(parsed.events) : {}),
     elapsed_ms: Date.now() - startedAt,
     session_id: parsed.session_id,
-    effective_model: policy.codex_provider ? qualification.observed(parsed.events).effective_model : parsed.effective_model || UNKNOWN,
+    effective_model: parsed.effective_model || UNKNOWN,
+    ...(policy.codex_provider ? qualification.observed(parsed.events) : {}),
     fallback_refusal_reason: parsed.fallback_refusal_reason || null,
     usage: Object.keys(parsed.usage || {}).length ? parsed.usage : null,
     input_tokens: parsed.usage?.input_tokens ?? null,

@@ -7,7 +7,8 @@ set -- "$binary" "$@"
 if [ -n "${TRIAL_AUTH_FILE:-}" ]; then
   set -- --landlock-rule "path-beneath:read-file:$TRIAL_AUTH_FILE" "$@"
 fi
-exec /usr/bin/setpriv --nnp --landlock-access fs \
+resolver=$(readlink -f /etc/resolv.conf)
+exec /usr/bin/setpriv --landlock-rule "path-beneath:read-file:$resolver" --nnp --landlock-access fs \
   --landlock-rule "path-beneath:execute,read-file:$binary" \
   --landlock-rule 'path-beneath:execute,read-file,read-dir:/usr' \
   --landlock-rule 'path-beneath:read-file,read-dir:/etc' \

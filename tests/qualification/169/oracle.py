@@ -13,6 +13,7 @@ def accepts(task, answer):
         db.execute(task["schema"])
         slots = ",".join("?" for _ in task["rows"][0])
         db.executemany(f"INSERT INTO {table} VALUES ({slots})", task["rows"])
+        db.commit()
         def authorize(action, first, second, database, source):
             allowed = (action == sqlite3.SQLITE_SELECT or
                        (action == sqlite3.SQLITE_READ and first == table) or

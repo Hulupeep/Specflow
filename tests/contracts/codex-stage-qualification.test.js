@@ -29,3 +29,29 @@ test.each(tasks)('frozen oracle rejects the original query and accepts a repair 
     : "SELECT coalesce(url,'about:blank') FROM tabs WHERE stax='demo' ORDER BY position,id")).toBe(0);
   expect(oracle('DELETE FROM tabs')).toBe(1);
 });
+
+test('native process receipt binds the approved argv to observed response and usage', () => {
+  const fs = require('node:fs');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'codex-route-'));
+  const original = process.env.PATH;
+  try {
+    fs.writeFileSync(path.join(dir,'codex'), '#!'+process.execPath+'\n'+[
+      "console.log(JSON.stringify({type:'response.completed',response:{model:'actual',provider:'host',usage:{input_tokens:3,output_tokens:2}}}));",
+      "console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'fixture answer'}}));",
+    ].join('\n'),{mode:0o700});
+    process.env.PATH = dir + path.delimiter + original;
+    const policy = {...base,timeout_seconds:3,admission_argv:['true'], transcript_path:path.join(dir,'events'),
+      output_path:path.join(dir,'out'), effective_model:'configured'};
+    const {entry, status} = runAdapter(policy,{cwd:dir});
+    expect(status).toBe('gate_rerun_required');
+    expect(entry).toMatchObject({requested_provider:'ollama',requested_endpoint:'http://127.0.0.1:11434/v1',
+      effective_model:'actual',effective_provider:'host',effective_endpoint:null,estimated_cost_usd:null,total_tokens:5});
+    fs.unlinkSync(policy.output_path);
+    const denied = runAdapter({...policy, admission_argv:['false']},{cwd:dir});
+    expect(denied.entry).toMatchObject({stop_reason:'qualification_admission_denied',effective_model:'unknown'});
+    expect(fs.existsSync(policy.output_path)).toBe(false);
+  } finally {
+    process.env.PATH = original;
+    fs.rmSync(dir,{recursive:true,force:true});
+  }
+});
