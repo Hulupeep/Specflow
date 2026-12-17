@@ -5,7 +5,7 @@ const endpoint = 'https://openrouter.ai/api/v1';
 function reconcile(row, record, catalogue, unique) {
   const match = catalogue.find(model => model.id === row.requested_model);
   const knownModels = [row.requested_model, match?.canonical_slug + ':free'];
-  const valid = unique && record?.id === row.provider_response_id && match &&
+  const valid = record && unique && record.id === row.provider_response_id && match &&
     row.oracle === true && row.status === 'gate_rerun_required' &&
     row.effective_model === row.requested_model && row.requested_endpoint === endpoint &&
     knownModels.includes(record.model) && record.cancelled === false && record.finish_reason === 'stop' &&

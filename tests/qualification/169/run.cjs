@@ -37,7 +37,12 @@ for (const [provider, model] of Object.entries(cohorts)) {
     }
     if (provider === 'openrouter' && process.env.OPENROUTER_API_KEY) env.OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
     const start = Date.now();
-    const result = runAdapter(policy,{cwd:dir,env,stage:'5_impl'});
+    let result;
+    try {
+      result = runAdapter(policy,{cwd:dir,env,stage:'5_impl'});
+    } finally {
+      if (env.TRIAL_AUTH_FILE) fs.unlinkSync(path.join(env.CODEX_HOME,'auth.json'));
+    }
     const r = result.entry;
     const output = fs.existsSync(policy.output_path) ? fs.readFileSync(policy.output_path) : null;
     const checked = output !== null && result.status === 'gate_rerun_required';
