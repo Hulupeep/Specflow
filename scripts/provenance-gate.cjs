@@ -2,7 +2,8 @@
 /**
  * provenance-gate.cjs — reusable source-provenance gate for feature-build.
  *
- * Declaration lint rejects missing fields/statuses. Text scans are advisory
+ * Declaration lint rejects missing fields/statuses and simulated proof of persistence.
+ * Other text scans are advisory
  * review signals; current owning native checks establish feature-specific truth.
  */
 
@@ -12,6 +13,13 @@ const { spawnSync } = require('child_process');
 function loadJson(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
+
+// A declaration can disqualify itself. Passing this check never establishes
+// runtime behaviour. Check each row separately so an unrelated real read or
+// an allowance in prose cannot launder a simulated write.
+const simulated = /\b(?:mock(?:ed|s)?|fake[ds]?|stub(?:bed|s)?|fixtures?|simulated|in[- ]memory)\b/i;
+const mutation = /\b(?:sav(?:e[ds]?|ing)|writ(?:e[s]?|ing|ten)|wrote|persist(?:s|ed|ing|ence)?|insert(?:s|ed|ing)?|upsert(?:s|ed|ing)?|committ?ed|commit[s]?|stor(?:e[ds]?|ing)|creat(?:e[ds]?|ing)|updat(?:e[ds]?|ing)|delet(?:e[ds]?|ing))\b/i;
+const storage = /\b(?:rows?|records?|db|database|tables?|backend|storage|durable|persistence|postgres(?:ql)?|supabase|sql|ledger|read[- ]?back)\b/i;
 
 function auditProvenance(doc) {
   const violations = [];
@@ -24,6 +32,11 @@ function auditProvenance(doc) {
     if (!row.source) violations.push(`${prefix}.source is required`);
     if (!row.verification) violations.push(`${prefix}.verification is required`);
     const text = `${row.claim || ''} ${row.source || ''} ${row.verification || ''}`;
+    const evidence = [row.source, row.verification].join(' ');
+    if (simulated.test(evidence) && mutation.test(row.claim) &&
+        (storage.test(text) || /\bpersist/i.test(row.claim))) {
+      violations.push(`${prefix} requires real storage evidence for a durable write`);
+    }
     if (/\b(mock|fake|stub|fixture)\b/i.test(text) && !/fake provider|fixture.*default|contract-allowed|opt-in/i.test(text)) {
       signals.push(`${prefix} mentions mock/fake/stub evidence without an explicit allowance; review the accepted runtime boundary`);
     }
