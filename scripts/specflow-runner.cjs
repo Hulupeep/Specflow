@@ -9,6 +9,7 @@
 
 const { spawnSync } = require('child_process');
 const routingShadow = require('./typesafe-routing-bridge.cjs');
+const qualification = require('./codex-qualification.cjs');
 const adapterSpend = require('./adapter-spend.cjs');
 const tierPolicy = require('./specflow-tier.cjs');
 const outcomeContract = require('./outcome-contract.cjs');
@@ -1770,6 +1771,7 @@ function routingConfirmationSemantics(resolved) {
   return {
     routing: canonicalizeSemanticValue(resolved.routing || {}),
     resolved_policy: {
+      ...(policy.codex_provider ? { codex_policy: canonicalizeSemanticValue(policy) } : {}),
       ...(policy.bounded_fallback ? { bounded_policy: canonicalizeSemanticValue(policy) } : {}),
       provider: policy.provider || null,
       requested_model: policy.requested_model || policy.model || null,
@@ -1948,6 +1950,7 @@ function modelRoutingBriefing(options = {}, contract = null) {
 
 function buildAdapterCommand(policy, promptPath) {
   const spend = adapterSpend.resolve(policy);
+  if (policy.codex_provider) qualification.validate(policy);
   if (policy.bounded_fallback) {
     if (policy.provider !== 'claude-print' || policy.command !== 'claude' || policy.role !== 'implementer'
         || !policy.requested_model || !policy.fallback_model || policy.fallback_model === policy.requested_model
@@ -1997,6 +2000,7 @@ function buildAdapterCommand(policy, promptPath) {
     const args = policy.session_id
       ? ['exec', 'resume', String(policy.session_id), ...(policy.args || [])]
       : ['exec', ...(policy.args || [])];
+    if (policy.codex_provider) args.push(...qualification.args(policy));
     if (policy.effort) {
       const settings = args.filter(a => a.includes('model_reasoning_effort='));
       if (settings.length > 1 || settings.some(a => !new RegExp('^model_reasoning_effort=["\']?' + policy.effort + '["\']?$').test(a))) throw Error('Conflicting Codex effort flags');
@@ -2218,6 +2222,7 @@ function forbiddenFromProviderEvents(parsed, neverWithoutHuman = [], deniedTools
 function runAdapter(policy, options = {}) {
   const planned = buildAdapterCommand(policy, options.promptPath);
   const baseEntry = {
+    ...qualification.receipt(policy),
     stage: options.stage || 'agent_action_required',
     provider: policy.provider,
     policy_id: policy.id || null,
@@ -2247,6 +2252,16 @@ function runAdapter(policy, options = {}) {
         remediation: `Install or authenticate ${planned.command} before running provider ${policy.provider}`,
       },
     };
+  }
+
+  if (policy.codex_provider && policy.codex_provider !== 'openai') {
+    const [command, ...args] = policy.admission_argv;
+    const gate = spawnSync(command, [...args, policy.requested_model], {
+      encoding: 'utf8', timeout: 15000, cwd: options.cwd, env: options.env,
+    });
+    if (gate.status !== 0) return { status: 'adapter_unavailable', entry: {
+      ...baseEntry, stop_reason: 'qualification_admission_denied', admission_exit_code: gate.status,
+    }};
   }
 
   if (policy.bounded_fallback) {
@@ -2292,6 +2307,8 @@ function runAdapter(policy, options = {}) {
       // run inside a delegated worktree with a scrubbed environment.
       ...(options.cwd ? { cwd: options.cwd } : {}),
       ...(options.env ? { env: options.env } : {}),
+      ...(policy.codex_provider === 'ollama' ? { env: { ...(options.env || process.env),
+        OLLAMA_HOST: 'http://127.0.0.1:11434', CODEX_OSS_BASE_URL: 'http://127.0.0.1:11434/v1' } } : {}),
     });
   }
 
@@ -2299,11 +2316,12 @@ function runAdapter(policy, options = {}) {
   const stderr = result.stderr || '';
   writeFileSync(policy.transcript_path, stdout + (stderr ? `\n${stderr}` : ''), 'utf8');
 
-  const parsed = parseProviderEvents(policy.provider, policy.bounded_fallback ? stdout : `${stdout}\n${stderr}`);
+  const parsed = parseProviderEvents(policy.provider, policy.bounded_fallback || policy.codex_provider ? stdout : `${stdout}\n${stderr}`);
   const providerMetadata = {
+    ...(policy.codex_provider ? qualification.observed(parsed.events) : {}),
     elapsed_ms: Date.now() - startedAt,
     session_id: parsed.session_id,
-    effective_model: parsed.effective_model || UNKNOWN,
+    effective_model: policy.codex_provider ? qualification.observed(parsed.events).effective_model : parsed.effective_model || UNKNOWN,
     fallback_refusal_reason: parsed.fallback_refusal_reason || null,
     usage: Object.keys(parsed.usage || {}).length ? parsed.usage : null,
     input_tokens: parsed.usage?.input_tokens ?? null,

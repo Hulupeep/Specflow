@@ -5,7 +5,7 @@ const yaml = require('js-yaml');
 const runner = require('../../scripts/specflow-runner.cjs');
 const { fixture } = require('../helpers/spec-density');
 
-const profile = path.resolve(__dirname, '../../templates/adapter-policies/claude-split-qualification.yml');
+const profile = path.resolve(__dirname, '../qualification/169/historical-claude-fixture.yml');
 const criterion = 'Return the sorted unique numbers in [8,2,8].';
 const answer = '[2,8]';
 const frontier = 'claude-opus-5-5';
