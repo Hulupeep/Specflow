@@ -27,6 +27,10 @@ describe('SEC-001: No hardcoded secrets', () => {
     expect(rule.patterns).toHaveLength(6);
   });
 
+  test('the shipped violation example cannot be mistaken for a Stripe key by downstream scanners', () => {
+    expect(rule.example_violation).not.toMatch(/\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,}/);
+  });
+
   // Level 1: example_violation must trigger at least one pattern
   test('example_violation matches at least one pattern', () => {
     const matches = rule.patterns.some((p) => p.regex.test(rule.example_violation));
