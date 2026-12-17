@@ -420,3 +420,11 @@ includes two independent SQLite oracles for synthetic JSON repairs. Keep
 transcripts in the private results directory. Publish sanitized rows after
 checking them. Unavailable admission and missing native attribution are
 explicit outcomes. A matching answer alone cannot establish the serving model.
+
+For OpenRouter, reconcile completed stages with the provider's generation API:
+`node tests/qualification/169/verify-openrouter.cjs /absolute/results/results.json`.
+This read-only check joins on the unique native generation ID and checks the
+catalogue revision, upstream provider, tokens, completion, zero charge and
+SQL result. The public CLI summary can omit these fields. The runner extracts
+terminal Responses SSE metadata and discards the raw SSE trace. Missing native
+metadata leaves a cohort unverified, including on subscription transports.

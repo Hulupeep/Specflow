@@ -67,3 +67,18 @@ test('wire metadata survives native JSONL omissions while the raw response stays
     provider_response_id:'gen-123',estimated_cost_usd:0});
   expect(q.transportReceipt('tool output: '+prefix+JSON.stringify(event)).response).toBeNull();
 });
+
+test('OpenRouter verification binds the generation, frozen model variant, usage, zero cost and SQL oracle', () => {
+  const {reconcile} = require('../qualification/169/verify-openrouter.cjs');
+  const row = {requested_model:'a/b:free',effective_model:'a/b:free',requested_endpoint:'https://openrouter.ai/api/v1',
+    oracle:true,status:'gate_rerun_required',provider_response_id:'gen-1',input_tokens:4,output_tokens:2};
+  const catalogue = [{id:'a/b:free',canonical_slug:'a/b-1'}];
+  const receipt = {id:'gen-1',model:'a/b-1:free',provider_name:'Host',cancelled:false,finish_reason:'stop',
+    total_cost:0,native_tokens_prompt:4,native_tokens_completion:2};
+  expect(reconcile(row,receipt,catalogue,true).matched).toBe(true);
+  for (const change of [{id:'gen-2'},{total_cost:1},{model:'a/b-1'},{native_tokens_prompt:0}]) {
+    expect(reconcile(row,{...receipt,...change},catalogue,true).matched).toBe(false);
+  }
+  expect(reconcile(row,receipt,catalogue,false).matched).toBe(false);
+  expect(reconcile({...row,oracle:false},receipt,catalogue,true).matched).toBe(false);
+});
