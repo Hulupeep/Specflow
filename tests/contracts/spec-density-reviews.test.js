@@ -96,6 +96,13 @@ test('missing review evidence and a same-family peer cannot be called independen
   expect(result.errors.join(' ')).toMatch(/missing/);
   expect(result.errors.join(' ')).toMatch(/builder model family/);
 });
+test('peer independence uses the stored builder when the caller changes its reservation copy', () => {
+  const reservation = reviews.begin(root, record(), 'contracted', 'claude-code');
+  const result = reviews.complete(root, { ...reservation, builder: 'codex' }, report());
+  expect(result.status).toBe('protocol_failed');
+  expect(result.protocolErrors).toContain('Required independent peer uses the builder model family');
+});
+
 test('a fix without regrade and changed raw review evidence cannot restore readiness', () => {
   const r = record(), reservation = reviews.begin(root, r, 'contracted', 'codex');
   reviews.complete(root, reservation, report());

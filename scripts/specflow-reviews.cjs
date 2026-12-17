@@ -64,7 +64,7 @@ function extendLimits(root, record, tier, input) {
   if (!['contracted','build-ready'].includes(tier)) throw Error('Unknown review tier');
   return change(root,record.issue.number,state=>{const result=continuation.extend(control(state,tier,record.profile?.reviewPolicy),input);state.events.push({kind:'review-limit-extension',tier,...result});return result;});
 }
-function begin(root, record, tier, builder, {criteria = [], ownerRun = null, evidenceFingerprint = null, reviewAssignment = null, indexedReview = false} = {}) {
+function begin(root, record, tier, builder, {criteria = [], ownerRun = null, evidenceFingerprint = null, reviewAssignment = null, indexedReview = criteria.length > 0, executionEvidence = [], sourceFingerprint = null, snapshotFingerprint = null, batchCriteria = [], escalationResponse = null} = {}) {
   if (!['contracted', 'build-ready'].includes(tier)) throw Error('Thin work has no automatic adversary or pre-flight round');
   if (!['codex', 'claude-code'].includes(builder)) throw Error('Unknown review builder');
   if(reviewAssignment){
@@ -78,13 +78,83 @@ function begin(root, record, tier, builder, {criteria = [], ownerRun = null, evi
     if (stop) throw Error(`${stop.reason}. Cause: ${cause(rounds.at(-1)) || 'Unresolved scoped findings'}`);
     const previous = previousReview(rounds), scope = policy.inputHash(record);
     if (rounds.at(-1)?.status === 'pending') throw Error('Prior scoped review is unfinished; retain it and record the failure before continuing');
-    if (previous?.outcome === 'escalated') throw Error('Repair-induced findings require escalation, not another automatic review');
+    let escalationRecovery = null;
+    if (previous?.outcome === 'escalated') {
+      if (scope === previous.scope || !evidenceFingerprint || evidenceFingerprint === previous.evidenceFingerprint)
+        throw Error('Escalated review requires changed scope and fresh evidence');
+      if (!/^[a-f0-9]{64}$/.test(sourceFingerprint || '') || !/^[a-f0-9]{64}$/.test(snapshotFingerprint || '') ||
+          !Array.isArray(batchCriteria) || !batchCriteria.length || new Set(batchCriteria).size !== batchCriteria.length ||
+          batchCriteria.some(id => !criteria.includes(id)) || !Array.isArray(executionEvidence) || !executionEvidence.length ||
+          new Set(executionEvidence.map(ref => ref?.path)).size !== executionEvidence.length ||
+          !/^[a-zA-Z0-9-]+$/.test(ownerRun || '') || !nonempty(escalationResponse?.cause) ||
+          !nonempty(escalationResponse?.action) || !Array.isArray(escalationResponse?.findings))
+        throw Error('Escalated review requires a source-bound diagnosis and captured evidence');
+      const open = (previous.findings || []).filter(f => f.status === 'open' && f.severity !== 'P2');
+      const missingCriterion = open.find(f => f.criterion && !criteria.includes(f.criterion));
+      if (missingCriterion) throw Error(`Retained finding ${missingCriterion.id} references historical criterion ${missingCriterion.criterion}, absent from the current run; restore the historical criterion or implement a reviewed mapping before retrying`);
+      if (open.some(f => !escalationResponse.findings.includes(f.id) || (f.criterion && !batchCriteria.includes(f.criterion))))
+        throw Error('Escalated review must address all retained open findings and their criteria');
+      const runPath = `.specflow/duo/${ownerRun}/run.json`;
+      let run, runSpec, runBytes, specBytes;
+      try {
+        runBytes = fs.readFileSync(policy.localFile(root, runPath));
+        run = JSON.parse(runBytes.toString('utf8'));
+        specBytes = fs.readFileSync(policy.localFile(root, run.context?.specification?.record));
+        runSpec = JSON.parse(specBytes.toString('utf8'));
+      } catch { throw Error('Escalated review requires a valid owning run and specification'); }
+      const capturePath = run.lastCapture?.path;
+      if (run.id !== ownerRun || policy.inputHash(runSpec) !== scope || runSpec.issue?.number !== record.issue.number ||
+          run.lastCapture?.stable !== true || run.lastCapture?.exitCode !== 0 || typeof capturePath !== 'string' ||
+          path.posix.normalize(capturePath) !== capturePath || !capturePath.startsWith(`.specflow/duo/${ownerRun}/evidence/`) ||
+          !executionEvidence.some(ref => ref.path === capturePath))
+        throw Error('Escalated review requires the owning run last successful capture');
+      try {
+        const evidenceRoot = fs.realpathSync(path.join(root, `.specflow/duo/${ownerRun}/evidence`));
+        const actualCapture = fs.realpathSync(policy.localFile(root, capturePath));
+        if (!actualCapture.startsWith(evidenceRoot + path.sep)) throw Error('outside evidence directory');
+      } catch { throw Error('Escalated review requires the owning run last successful capture'); }
+      const computed = crypto.createHash('sha256').update(JSON.stringify({snapshot:snapshotFingerprint,
+        criteria:[...batchCriteria].sort(), evidence:Object.fromEntries(executionEvidence.map(ref=>[ref.path,ref.sha256]))})).digest('hex');
+      if (computed !== evidenceFingerprint) throw Error('Escalated review evidence fingerprint mismatch');
+      const captured = validateRecovery(root, executionEvidence);
+      const utcTime = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value) ? Date.parse(value) : NaN;
+      const previousEnd = utcTime(previous.atEnd);
+      const now = Date.now();
+      const fresh = executionEvidence.flatMap(ref => {
+        let value; try {
+          const bytes = fs.readFileSync(policy.localFile(root, ref.path));
+          if (crypto.createHash('sha256').update(bytes).digest('hex') !== ref.sha256) return [];
+          value = JSON.parse(bytes.toString('utf8'));
+        } catch { return []; }
+        const finished = utcTime(value.finishedAt);
+        const valid = ref.path === capturePath && value.duo_capture === 1 && value.stable === true && value.sourceBefore === sourceFingerprint &&
+          value.sourceAfter === sourceFingerprint && value.exitCode === 0 && value.error === null &&
+          Number.isFinite(finished) && finished > previousEnd && finished <= now;
+        return valid ? [{path:ref.path,sha256:ref.sha256,finishedAt:value.finishedAt,exitCode:value.exitCode,
+          commandSha256:crypto.createHash('sha256').update(JSON.stringify(value.command)).digest('hex')}] : [];
+      });
+      if (!captured.execution || !Number.isFinite(previousEnd) || !fresh.length)
+        throw Error('Escalated review requires fresh successful source-bound execution after the prior review');
+      escalationRecovery = { priorReview: previous.id, priorEndedAt: previous.atEnd,
+        sourceFingerprint, snapshotFingerprint, fingerprintBasis: 'native caller assertion, verified by runner',
+        runPath, runSha256:crypto.createHash('sha256').update(runBytes).digest('hex'),
+        specPath:run.context.specification.record, specSha256:crypto.createHash('sha256').update(specBytes).digest('hex'),
+        cause: escalationResponse.cause, action: escalationResponse.action, findings: [...escalationResponse.findings],
+        batchCriteria: [...batchCriteria], evidence: executionEvidence.map(({path,sha256}) => ({path,sha256})),
+        freshCapture: fresh };
+    }
     if (previous?.scope === scope && (!evidenceFingerprint || previous.evidenceFingerprint === evidenceFingerprint) && rounds.at(-1)?.status !== 'protocol_failed' && !rounds.at(-1)?.citationRepair?.length && !continuation.pending(c).length) throw Error('No new evidence or scope change since the last review; stop instead of repeating it');
     const reservation = { id: crypto.randomUUID(), tier, number: record.issue.number, scope, builder, criteria, ownerRun, evidenceFingerprint, findings:structuredClone(previous?.findings || []), gateIds:(record.profile?.gates || []).map(g=>g.id), at: new Date().toISOString(), status: 'pending' };
-    if (indexedReview) reservation.indexedReview = true;
+    if (sourceFingerprint) Object.assign(reservation, {sourceFingerprint, snapshotFingerprint});
+    if (escalationRecovery) reservation.escalationRecovery = escalationRecovery;
+    // Retain the review protocol for replay. Older journals have no marker
+    // and require live identity before accepting a result.
+    reservation.indexedReview = indexedReview;
     if(reviewAssignment){reservation.reviewAssignment=reviewAssignment;reservation.reviewMethod='fresh-native';reservation.reviewPurpose='preparation';}
     continuation.beforeCall(c,refs=>validateRecovery(root,refs));
     rounds.push(reservation);
+    if (escalationRecovery) state.events.push({kind:'escalation-regrade-reserved',tier,round:reservation.id,
+      priorReview:previous.id,at:reservation.at,evidence:escalationRecovery.freshCapture});
     return structuredClone(reservation);
   });
 }
@@ -148,7 +218,7 @@ function complete(root, reservation, report) {
     result.errors.push(...evidenceErrors);
     if (report.readinessComplete !== true) result.errors.push('Scoped preparation acceptance is incomplete; batch acceptance is not promotion');
     if (report.nativeOutcome !== 'accepted') result.errors.push('Native peer did not accept the reviewed scope');
-    if (round.indexedReview && report.identity?.mode !== 'live') result.errors.push('Scoped review requires a live independent peer');
+    if (round.indexedReview !== false && report.identity?.mode !== 'live') result.errors.push('Scoped review requires a live independent peer');
     if(round.reviewMethod==='fresh-native'){
       assignments.validate(root,round.reviewAssignment);
       if(report.identity?.method!=='fresh-native'||report.identity?.purpose!=='preparation'||!assignments.owns(report.reviewProof,round,report)){
@@ -156,7 +226,7 @@ function complete(root, reservation, report) {
         result.errors.push(result.protocolErrors.at(-1));
       }
       if(report.identity?.family!==(round.reviewAssignment.runtime==='codex'?'gpt':'claude')){result.protocolErrors.push('Native reviewer does not match selected host');result.errors.push(result.protocolErrors.at(-1));}
-    }else if (report.identity?.family === (reservation.builder === 'codex' ? 'gpt' : 'claude')) {result.protocolErrors.push('Required independent peer uses the builder model family');result.errors.push('Required independent peer uses the builder model family');}
+    }else if (report.identity?.family === (round.builder === 'codex' ? 'gpt' : 'claude')) {result.protocolErrors.push('Required independent peer uses the builder model family');result.errors.push('Required independent peer uses the builder model family');}
     if ((report.verifiedCriteria || []).some(id=>!(round.criteria || []).includes(id))) {result.protocolErrors.push('Verified criterion is not in the reserved acceptance index');result.errors.push('Verified criterion is not in the reserved acceptance index');}
     if ((report.gates || []).some(g=>!(round.gateIds || []).includes(g.id))) {result.protocolErrors.push('Reported gate is not in the reserved required gates');result.errors.push('Reported gate is not in the reserved required gates');}
     if (result.errors.length) result.outcome = result.outcome === 'escalated' ? 'escalated' : 'blocked';
@@ -188,6 +258,7 @@ function latest(root, record, tier) {
   if (!review || review.scope !== policy.inputHash(record)) throw Error('No scoped review of the current specification; fixes without regrade remain ungraded');
   if(review.reviewMethod==='fresh-native'){assignments.validate(root,review.reviewAssignment);assignments.match(record,review.reviewAssignment);}
   if (!['passed', 'passed_with_warnings'].includes(review.outcome)) throw Error(`Scoped review is ${review.outcome || 'unfinished'}`);
+  if (review.indexedReview !== false && review.identity?.mode !== 'live') throw Error('Scoped review requires a live independent peer');
   const errors = checkedRefs(root, review.evidence, 'Scoped review');
   if (errors.length) throw Error(errors.join('; '));
   return review;
