@@ -64,7 +64,7 @@ function extendLimits(root, record, tier, input) {
   if (!['contracted','build-ready'].includes(tier)) throw Error('Unknown review tier');
   return change(root,record.issue.number,state=>{const result=continuation.extend(control(state,tier,record.profile?.reviewPolicy),input);state.events.push({kind:'review-limit-extension',tier,...result});return result;});
 }
-function begin(root, record, tier, builder, {criteria = [], ownerRun = null, evidenceFingerprint = null, reviewAssignment = null, indexedReview = criteria.length > 0, executionEvidence = [], sourceFingerprint = null, snapshotFingerprint = null, batchCriteria = [], escalationResponse = null} = {}) {
+function begin(root, record, tier, builder, {criteria = [], ownerRun = null, evidenceFingerprint = null, reviewAssignment = null, indexedReview = false, executionEvidence = [], sourceFingerprint = null, snapshotFingerprint = null, batchCriteria = [], escalationResponse = null} = {}) {
   if (!['contracted', 'build-ready'].includes(tier)) throw Error('Thin work has no automatic adversary or pre-flight round');
   if (!['codex', 'claude-code'].includes(builder)) throw Error('Unknown review builder');
   if(reviewAssignment){
