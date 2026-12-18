@@ -52,3 +52,22 @@ describe('provenance gate', () => {
     expect(result.ok).toBe(true);
   });
 });
+
+describe('durable write evidence (#328)', () => {
+  const saved = { claim: 'Saved a row', source: 'seeded database', verification: 'Read the row back' };
+  const audit = (...rows) => auditProvenance({ result: 'pass', source_provenance: rows });
+  test('allows seeded database declarations without certifying behaviour', () => {
+    expect(audit(saved)).toMatchObject({ ok: true, behaviour: 'unverified' });
+  });
+  test.each([
+    { source: 'mock backend' },
+    { source: 'contract-allowed fake provider' },
+    { verification: 'stubbed readback' },
+    { claim: 'Persisted the preference', source: 'in-memory adapter' },
+    { claim: 'Inserted a record', source: 'fixture' },
+  ])('blocks simulated storage even alongside a clean row %j', overrides => {
+    const result = audit(saved, { ...saved, ...overrides });
+    expect(result.ok).toBe(false);
+    expect(result.violations[0]).toContain('source_provenance[1]');
+  });
+});

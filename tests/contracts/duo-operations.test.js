@@ -681,7 +681,7 @@ describe('EARLY-STOP (#343): an unfinished peer review is a protocol failure, no
   const round=out.history.at(-1);
   expect(out.outcome).toBe('blocked');
   expect(round.stage).toBe('peer_review');expect(round.attempted).toBe(true);
-  expect(round.summary).toMatch(/^Peer stopped before completing the review: it read 6 of \d+ required artifacts \(unread: tree\/task\.md, tree\/raw\.txt.*verified or closed nothing/);
+  expect(round.summary).toMatch(/^Peer stopped before completing the review: it read 5 of 9 required artifacts \(unread: tree\/task\.md, tree\/raw\.txt.*verified or closed nothing/);
   const state=readRun(run.id);
   expect(state.peerFailures).toBe(1);
   expect(state.reviewControl.protocolFailures).toBe(1);expect(state.reviewControl.stagnant).toBe(0);

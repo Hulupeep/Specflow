@@ -124,12 +124,73 @@ function ownerException(root,record,commentId,options={}) {
 function verifiedDecisions(root,record,options={}) {
   return (record.identifierDecisions||[]).map(d=>{const proof=ownerException(root,record,d.commentId,{...options,signatureFile:d.signatureFile});if(!proof.reason.includes(`identifier:${d.id}`))throw Error('Owner decision does not name the changed identifier');return {...d,ownerVerified:true};});
 }
+// A repaired legacy run may not promote merely because mutable run.json says accepted.
+// Missing execution provenance fails closed; ordinary, unrepaired runs keep their existing path.
+function verifyIndependentReviewReceipt(root, review) {
+  if (!review.ownerRun) return true;
+  if (!/^[A-Za-z0-9-]+$/.test(review.ownerRun)) throw Error('Invalid review owner run');
+  const base = `.specflow/duo/${review.ownerRun}`;
+  const state = read(root, `${base}/run.json`);
+  if (!(state.events || []).some(event => event.type === 'preparation-scope-repair')) return true;
+  const runtime = require('./duo-runtime.cjs');
+  runtime.verify(path.dirname(policy.localFile(root, `${base}/run.json`)), state.runtime);
+  if (review.identity?.mode !== 'live' || !Array.isArray(review.evidence) || review.evidence.length !== 1)
+    throw Error('Repaired run requires one live independent review transcript');
+  const ref = review.evidence[0], errors = policy.referenceErrors(root, ref);
+  if (errors.length) throw Error('Review transcript changed or is unavailable');
+  const expectedPrefix = `${base}/round-`;
+  if (!ref.path.startsWith(expectedPrefix) || !/\/round-\d+\/stdout\.txt$/.test(ref.path))
+    throw Error('Review transcript is outside the repaired run');
+  const roundRel = ref.path.slice(0, -'/stdout.txt'.length);
+  const round = read(root, `${roundRel}/review.json`), request = read(root, `${roundRel}/request.json`);
+  if (round.stage !== 'validated' || round.outcome !== 'accepted' || round.scopedReservation?.id !== review.id ||
+      round.scopedReservation?.scope !== review.scope || !request.specification_review?.record ||
+      policy.inputHash(request.specification_review.record) !== review.scope)
+    throw Error('Review reservation and validated round do not match');
+  const execution = read(root, `${roundRel}/runtime-execution.json`);
+  if (execution.runtimeIdentity !== state.runtime.identity || execution.runId !== review.ownerRun ||
+      execution.reservationId !== review.id || execution.stdoutSha256 !== ref.sha256 ||
+      execution.entrypoint !== `${base}/${state.runtime.directory}/scripts/duo-build.cjs`)
+    throw Error('Selected runtime execution receipt does not match');
+  const raw = fs.readFileSync(policy.localFile(root, ref.path),'utf8');
+  const events = raw.trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
+  const wrapper = events.findLast(event=>event.type==='result' || event.structured_output);
+  const provider = round.scopedReview?.identity?.provider;
+  let peerResult;
+  if (provider === 'claude') peerResult = wrapper?.structured_output;
+  else if (provider === 'codex') {
+    const file = `${roundRel}/response.json`, bytes = fs.readFileSync(policy.localFile(root,file));
+    if (!execution.responseSha256 || crypto.createHash('sha256').update(bytes).digest('hex') !== execution.responseSha256)
+      throw Error('Codex review response does not match runtime receipt');
+    peerResult = JSON.parse(bytes);
+  } else throw Error('Unsupported native review provider');
+  const nativeCompleted = provider === 'claude'
+    ? Boolean(wrapper && !wrapper.is_error)
+    : events.some(event => event.type === 'turn.completed') &&
+      !events.some(event => event.type === 'turn.failed' || event.type === 'error');
+  if (!nativeCompleted || peerResult?.outcome !== 'accepted')
+    throw Error('Native peer did not produce an accepted review');
+  const receipts = require('./duo-review-receipts.cjs');
+  const roundDir = path.dirname(policy.localFile(root, `${roundRel}/request.json`));
+  const allowed = [...request.requiredReads, ...Object.keys(request.instruction_review?.artifactHashes || {}), 'request.json'];
+  const access = receipts.collect(events, roundDir, allowed);
+  const result = receipts.apply(structuredClone(peerResult), access, request);
+  if (request.requiredReads.some(file => !result.inspected.includes(file))) throw Error('Native review lacks required access receipts');
+  for (const [file, digest] of Object.entries(request.instruction_review?.artifactHashes || {})) {
+    if (!file.startsWith('tree/')) continue;
+    const frozen = policy.localFile(root, `${roundRel}/${file}`);
+    if (crypto.createHash('sha256').update(fs.readFileSync(frozen)).digest('hex') !== digest)
+      throw Error('Frozen review evidence changed');
+  }
+  return true;
+}
 function promote(root,file,tier,why,options={}) {
   if(!['contracted','build-ready'].includes(tier)||!nonempty(why)) throw Error('Promotion requires a target depth and why it is needed now');
   const original=fs.readFileSync(policy.localFile(root,file),'utf8'),r=current(root,JSON.parse(original),options),decision=boundary(root,r,{...options,route:'spec-build',operation:'promote',targetTier:tier});
   const deps=dependencyCheck(root,r,{...options,targetTier:tier}),state=reviews.load(root,r.issue.number),v=volume.report(root,r,state.volumeBaseline,verifiedDecisions(root,r,options));
   const errors=[...decision.errors,...deps.errors,...v.errors];
   const review=reviews.latest(root,r,tier);
+  verifyIndependentReviewReceipt(root, review);
   if(!reviews.status(root,r,tier).passed) errors.push('The scoped status is not a live independent pass; overrides do not grant readiness');
   if(review.identity?.mode!=='live') errors.push('Simulated peer review cannot establish production specification readiness');
   const required=r.profile?.gates||[];if(!required.length) errors.push('Declare applicable required gates; absence does not prove acceptance');
@@ -259,5 +320,5 @@ function cli(args=process.argv.slice(2),root=process.cwd()) {
     console.log(JSON.stringify(result,null,2));return ['blocked','failed','budget_exhausted'].includes(result.status)?2:0;
   }catch(e){console.error(e.message);return 2;}
 }
-module.exports={read,write,current,register,boundary,dependencyCheck,frontier,gate,promote,beginBatch,collect,reconcile,discoveries,pending,privacy,publish,experiment,ownerException,cli};
+module.exports={verifyIndependentReviewReceipt,read,write,current,register,boundary,dependencyCheck,frontier,gate,promote,beginBatch,collect,reconcile,discoveries,pending,privacy,publish,experiment,ownerException,cli};
 if(require.main===module)process.exitCode=cli();

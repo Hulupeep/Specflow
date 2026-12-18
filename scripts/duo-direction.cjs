@@ -18,10 +18,15 @@ const responseSchema = { anyOf: ['complete', 'continuing'].map(kind => {
   return branch;
 }) };
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
-function validate(direction, state, outcome) {
+function validate(direction, state, outcome, scopedComplete) {
   if (!direction || !['on_track', 'redirect', 'blocked', 'complete'].includes(direction.assessment) || !nonempty(direction.goal_connection)) throw Error('Peer must return goal-focused direction');
   if (!Array.isArray(direction.next_steps) || direction.next_steps.length > 3 || !Array.isArray(direction.preserve) || direction.preserve.some(s => !nonempty(s))) throw Error('Invalid direction steps or preserved constraints');
-  const complete = outcome === 'accepted' && state.indexComplete && Object.keys(state.criteria).length > 0 && Object.values(state.criteria).every(c => c.status === 'verified') && !Object.values(state.findings).some(f => f.status === 'open') && !actions.pending(state).length;
+  // The caller may supply the independently computed preparation readiness.
+  // Implementation reviews continue to require every indexed goal criterion.
+  if (scopedComplete !== undefined && typeof scopedComplete !== 'boolean') throw Error('Invalid scoped direction readiness');
+  const complete = outcome === 'accepted' && (scopedComplete === undefined
+    ? state.indexComplete && Object.keys(state.criteria).length > 0 && Object.values(state.criteria).every(c => c.status === 'verified') && !Object.values(state.findings).some(f => f.status === 'open') && !actions.pending(state).length
+    : scopedComplete);
   if (complete && direction.assessment !== 'complete') throw Error('A fully verified scoped goal must finish, not generate additional work');
   if (direction.assessment === 'complete') {
     if (!complete || direction.next_steps.length) throw Error('Direction cannot declare completion before all goal gates are verified');

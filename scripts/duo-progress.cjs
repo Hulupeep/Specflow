@@ -185,11 +185,15 @@ function applyReview(state, batch, result, hashes, source, sourceHashes = {}) {
   state.progress = progress;
   return progress;
 }
-function finish(state) {
-  const pending = Object.values(state.criteria).filter(c => c.status !== 'verified');
+function finish(state, preparationCriteria) {
+  const selectedIds = preparationCriteria ?? Object.keys(state.criteria);
+  if (!Array.isArray(selectedIds) || !selectedIds.length ||
+      selectedIds.some(id => !Object.hasOwn(state.criteria, id)))
+    throw Error('Goal incomplete: explicit indexed finish criteria required');
+  const pending = selectedIds.map(id => state.criteria[id]).filter(c => c.status !== 'verified');
   if (!Object.keys(state.criteria).length || pending.length || !state.indexComplete || openFindings(state).length || state.outcome !== 'accepted') throw Error(`Goal incomplete: ${pending.map(c => c.id).join(', ') || 'acceptance index, open findings or latest peer acceptance missing'}`);
-  if (require('./duo-actions.cjs').pending(state).length) throw Error('Goal incomplete: outstanding reviewer instructions');
+  if (require('./duo-actions.cjs').pending(state).some(item => !preparationCriteria || !Object.hasOwn(state.criteria, item.criterion) || selectedIds.includes(item.criterion))) throw Error('Goal incomplete: outstanding reviewer instructions');
   state.goalStatus = 'complete';
-  state.events.push({ type: 'finished', at: new Date().toISOString() });
+  state.events.push({ type: 'finished', at: new Date().toISOString(), criteria: selectedIds });
 }
 module.exports = { digest, definitions, upgrade, addIndex, own, claim, invalidate, openFindings, validateBatch, applyReview, finish };

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.12.3 (candidate)
+
+- Duo preparation reviews with an explicit `preparationCriteria` index request a disposition
+  for each retained open finding. Closing a finding requires a citation to submitted evidence
+  the peer opened. Citation repairs reopen the corresponding generic resolution and a
+  simulated peer cannot complete the indexed scoped review. (#328)
+
+- Preserve downstream review guards for escalation recovery, scoped preparation and
+  early stops. Use the stored builder identity when checking reviewer independence.
+  The early-stop evidence count excludes the request packet, which still requires
+  a read receipt. (#328)
+
 ## 0.12.2 (2026-12-08)
 
 - `specflow run verify` writes `evidence-record.json` next to the full `verify-evidence.json`: a HeyStax
