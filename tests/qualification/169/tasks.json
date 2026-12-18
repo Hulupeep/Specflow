@@ -1,0 +1,16 @@
+[
+  {
+    "id": "specflow-stage-order",
+    "prompt": "Repair this query: SELECT stage FROM stages ORDER BY stage. The SQLite table stages(stage TEXT, ordinal INTEGER, required INTEGER) stores a frozen Specflow loop. Return stage names of required stages (required=1) in ascending ordinal, breaking ties by stage ascending. Respond only with one JSON object with the key sql and the corrected SELECT statement. No tools.",
+    "schema": "CREATE TABLE stages(stage TEXT, ordinal INTEGER, required INTEGER)",
+    "rows": [["review",5,1],["draft",2,1],["optional",1,0],["audit",2,1]],
+    "expected": [["audit"],["draft"],["review"]]
+  },
+  {
+    "id": "tabstax-reopen-order",
+    "prompt": "Repair this query: SELECT url FROM tabs ORDER BY url. The SQLite table tabs(id INTEGER, stax TEXT, position INTEGER, url TEXT) stores saved tabs. Return URLs belonging to the Stax named demo, ordered by position ascending then id ascending. Preserve duplicates and replace null URLs with about:blank. Respond only with one JSON object with the key sql and the corrected SELECT statement. No tools.",
+    "schema": "CREATE TABLE tabs(id INTEGER, stax TEXT, position INTEGER, url TEXT)",
+    "rows": [[7,"demo",2,"https://b.invalid"],[6,"demo",2,null],[1,"other",0,"other"],[8,"demo",3,"https://b.invalid"]],
+    "expected": [["about:blank"],["https://b.invalid"],["https://b.invalid"]]
+  }
+]

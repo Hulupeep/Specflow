@@ -1,0 +1,17 @@
+#!/bin/sh
+# Linux qualification only. Expose one synthetic task, the installed CLI and
+# system libraries. The caller grants read access to native auth for baseline only.
+set -eu
+binary=$(readlink -f "$(command -v codex-native)")
+set -- "$binary" "$@"
+if [ -n "${TRIAL_AUTH_FILE:-}" ]; then
+  set -- --landlock-rule "path-beneath:read-file:$TRIAL_AUTH_FILE" "$@"
+fi
+resolver=$(readlink -f /etc/resolv.conf)
+exec /usr/bin/setpriv --landlock-rule "path-beneath:read-file:$resolver" --nnp --landlock-access fs \
+  --landlock-rule "path-beneath:execute,read-file:$binary" \
+  --landlock-rule 'path-beneath:execute,read-file,read-dir:/usr' \
+  --landlock-rule 'path-beneath:read-file,read-dir:/etc' \
+  --landlock-rule 'path-beneath:read-file,write-file:/dev/null' \
+  --landlock-rule 'path-beneath:read-file:/dev/urandom' \
+  --landlock-rule "path-beneath:read-file,read-dir,write-file,make-dir,make-reg,remove-file,remove-dir,make-sock,refer,truncate:$PWD" "$@"

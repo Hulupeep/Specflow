@@ -28,12 +28,16 @@ function auditProvenance(doc) {
   if (!rows.length) violations.push('source_provenance must contain at least one row');
   rows.forEach((row, index) => {
     const prefix = `source_provenance[${index}]`;
-    if (!row.claim) violations.push(`${prefix}.claim is required`);
-    if (!row.source) violations.push(`${prefix}.source is required`);
-    if (!row.verification) violations.push(`${prefix}.verification is required`);
-    const text = `${row.claim || ''} ${row.source || ''} ${row.verification || ''}`;
-    const evidence = [row.source, row.verification].join(' ');
-    if (simulated.test(evidence) && mutation.test(row.claim) &&
+    for (const key of ['claim', 'source', 'verification']) {
+      if (typeof row?.[key] !== 'string' || !row[key].trim()) {
+        violations.push(`${prefix}.${key} is required`);
+        return;
+      }
+    }
+    // Normalize identifier boundaries in declarations such as mock_supabase and mockDatabase.
+    const normalize = value => value.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
+    const text = normalize([row.claim, row.source, row.verification].join(' '));
+    if (simulated.test(text) && mutation.test(normalize(row.claim)) &&
         (storage.test(text) || /\bpersist/i.test(row.claim))) {
       violations.push(`${prefix} requires real storage evidence for a durable write`);
     }

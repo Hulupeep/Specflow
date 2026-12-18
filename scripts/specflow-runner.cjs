@@ -9,6 +9,7 @@
 
 const { spawnSync } = require('child_process');
 const routingShadow = require('./typesafe-routing-bridge.cjs');
+const qualification = require('./codex-qualification.cjs');
 const adapterSpend = require('./adapter-spend.cjs');
 const tierPolicy = require('./specflow-tier.cjs');
 const outcomeContract = require('./outcome-contract.cjs');
@@ -1638,7 +1639,7 @@ function stageReentry(contract, options = {}) {
 }
 
 function resolveTemplate(value, context) {
-  return String(value).replace(/<slug>/g, context.slug || 'run').replace(/\$\{slug\}/g, context.slug || 'run');
+  return String(value).replace(/<stage>/g, context.stage || 'stage').replace(/<slug>/g, context.slug || 'run').replace(/\$\{slug\}/g, context.slug || 'run');
 }
 
 function normalizeAdapterPolicy(raw, context = {}) {
@@ -1744,6 +1745,7 @@ function resolveAdapterRouting(options = {}, contract = null) {
     };
   }
   const { policy, policyId, route: routeObj } = resolvePolicyFromRouting(routing, route, routingPath, {
+    stage: contract.current_stage_or_rail,
     slug: options.slug || 'run',
   });
   const defaults = routing.defaults || {};
@@ -1777,6 +1779,8 @@ function routingConfirmationSemantics(resolved) {
   return {
     routing: canonicalizeSemanticValue(resolved.routing || {}),
     resolved_policy: {
+      ...(policy.codex_provider ? { codex_policy: canonicalizeSemanticValue(policy) } : {}),
+      ...(policy.bounded_fallback ? { bounded_policy: canonicalizeSemanticValue(policy) } : {}),
       provider: policy.provider || null,
       requested_model: policy.requested_model || policy.model || null,
       effort: policy.effort || null,
@@ -1954,6 +1958,18 @@ function modelRoutingBriefing(options = {}, contract = null) {
 
 function buildAdapterCommand(policy, promptPath) {
   const spend = adapterSpend.resolve(policy);
+  if (policy.codex_provider) qualification.validate(policy);
+  if (policy.bounded_fallback) {
+    if (policy.provider !== 'claude-print' || policy.command !== 'claude' || policy.role !== 'implementer'
+        || !policy.requested_model || !policy.fallback_model || policy.fallback_model === policy.requested_model
+        || policy.billing === 'unknown' || !policy.billing || spend.enforcement !== 'cli'
+        || policy.session_id || policy.max_iterations !== 1) {
+      throw Error('bounded_fallback requires a fresh native Claude implementer, two explicit models and an enforceable owner cap');
+    }
+    // Own the argv for this opt-in path: opaque flags can change model, session or billing.
+    const expected = ['-p', '--output-format', 'stream-json', '--permission-mode', 'dontAsk', '--no-session-persistence'];
+    if (JSON.stringify(policy.args) !== JSON.stringify(expected)) throw Error('bounded_fallback requires canonical fresh print arguments');
+  }
   const allowedTools = policy.allowed_tools || [];
   const deniedTools = policy.denied_tools || [];
   if (policy.provider === 'claude-print') {
@@ -1992,6 +2008,7 @@ function buildAdapterCommand(policy, promptPath) {
     const args = policy.session_id
       ? ['exec', 'resume', String(policy.session_id), ...(policy.args || [])]
       : ['exec', ...(policy.args || [])];
+    if (policy.codex_provider) args.push(...qualification.args(policy));
     if (policy.effort) {
       const settings = args.filter(a => a.includes('model_reasoning_effort='));
       if (settings.length > 1 || settings.some(a => !new RegExp('^model_reasoning_effort=["\']?' + policy.effort + '["\']?$').test(a))) throw Error('Conflicting Codex effort flags');
@@ -2010,12 +2027,12 @@ function buildAdapterCommand(policy, promptPath) {
   return { command: policy.command, args: policy.args || [] };
 }
 
-function commandExists(command, env = process.env) {
+function commandExists(command, { cwd, env = process.env } = {}) {
   if (process.platform === 'win32') {
-    return spawnSync('where', [command], { env, stdio: 'ignore' }).status === 0;
+    return spawnSync('where', [command], { cwd, env, stdio: 'ignore' }).status === 0;
   }
   const escaped = String(command).replace(/'/g, "'\\''");
-  return spawnSync(`command -v '${escaped}'`, { env, shell: true, stdio: 'ignore' }).status === 0;
+  return spawnSync(`command -v '${escaped}'`, { shell: true, cwd, env, stdio: 'ignore' }).status === 0;
 }
 
 function containsForbiddenAction(text, neverWithoutHuman = []) {
@@ -2098,7 +2115,10 @@ function parseProviderEvents(provider, text) {
     }
     events.push(event);
     sessionId = sessionId || event.session_id || event.sessionId || event.conversation_id || event.conversationId || null;
-    effectiveModel = effectiveModel || pickFirstString(
+    // Claude init advertises a selected model. The assistant message identifies who answered.
+    if (provider === 'claude-print' && event.type === 'assistant' && event.message?.model) {
+      effectiveModel = event.message.model;
+    } else if (!(provider === 'claude-print' && event.subtype === 'init')) effectiveModel = effectiveModel || pickFirstString(
       event.effective_model,
       event.actual_model,
       event.model,
@@ -2217,7 +2237,8 @@ function runAdapter(policy, options = {}) {
     role: policy.role || null,
     effort: policy.effort || null,
     requested_model: policy.requested_model || null,
-    effective_model: policy.effective_model || UNKNOWN,
+    effective_model: policy.codex_provider ? UNKNOWN : policy.effective_model || UNKNOWN,
+    ...qualification.receipt(policy),
     fallback_model: policy.fallback_model || null,
     fallback_refusal_reason: policy.fallback_refusal_reason || null,
     ...adapterSpend.resolve(policy),
@@ -2236,7 +2257,7 @@ function runAdapter(policy, options = {}) {
     managed.verifyInvocation(root, policy);
     managed.preflight(root, policy.grant_sha256, policy.role, policy.model, policy.effort, options.env);
   }
-  if (policy.provider !== 'fake' && !commandExists(planned.command, options.env)) {
+  if (policy.provider !== 'fake' && !commandExists(planned.command, options)) {
     return {
       status: 'adapter_unavailable',
       entry: {
@@ -2248,9 +2269,41 @@ function runAdapter(policy, options = {}) {
     };
   }
 
+  if (policy.codex_provider && policy.codex_provider !== 'openai') {
+    const [command, ...args] = policy.admission_argv;
+    const gate = spawnSync(command, [...args, policy.requested_model], {
+      encoding: 'utf8', timeout: 15000, cwd: options.cwd, env: options.env,
+    });
+    if (gate.status !== 0) return { status: 'adapter_unavailable', entry: {
+      ...baseEntry, stop_reason: 'qualification_admission_denied', admission_exit_code: gate.status,
+    }};
+  }
+
+  if (policy.bounded_fallback) {
+    const { contractPath, ledgerPath, confirmation, runId, stage } = options;
+    if (!contractPath || !ledgerPath || !confirmation?.valid || !runId || confirmation.run_id !== runId || !stage
+        || !modelConfirmationStatus({ledgerPath, runId, semanticSha256: confirmation.routing_semantic_sha256}).valid) {
+      throw Error('bounded_fallback requires run-scoped routing confirmation');
+    }
+    // Reserve before spawn. A concurrent or interrupted invocation never grants a second budget.
+    const key = createHash('sha256').update(JSON.stringify([runId, stage])).digest('hex');
+    const reservation = join(dirname(contractPath), 'adapter', key + '.reservation.json');
+    ensureDir(reservation);
+    try {
+      writeFileSync(reservation, JSON.stringify({ run_id: runId, stage, policy_id: policy.id,
+        routing_semantic_sha256: confirmation.routing_semantic_sha256, max_budget_usd: policy.max_budget_usd }), { flag: 'wx' });
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      return { status: 'adapter_attempt_reserved', entry: { ...baseEntry, stop_reason: 'adapter_attempt_reserved',
+        reservation, ...options.reentry } };
+    }
+  }
+
+  options.beginDiscovery?.();
   ensureDir(policy.transcript_path);
   ensureDir(policy.output_path);
 
+  const startedAt = Date.now();
   let result;
   if (policy.provider === 'fake') {
     result = {
@@ -2269,15 +2322,21 @@ function runAdapter(policy, options = {}) {
       // run inside a delegated worktree with a scrubbed environment.
       ...(options.cwd ? { cwd: options.cwd } : {}),
       ...(options.env ? { env: options.env } : {}),
+      ...(policy.codex_provider ? { env: { ...(options.env || process.env),
+        RUST_LOG: 'codex_api::sse::responses=trace', NO_COLOR:'1',
+        ...(policy.codex_provider === 'ollama' ? { OLLAMA_HOST: 'http://127.0.0.1:11434',
+          CODEX_OSS_BASE_URL: 'http://127.0.0.1:11434/v1' } : {}) } } : {}),
     });
   }
 
   const stdout = result.stdout || '';
-  const stderr = result.stderr || '';
+  const wire = policy.codex_provider ? qualification.transportReceipt(result.stderr || '') : null;
+  const stderr = wire?.stderr ?? (result.stderr || '');
   writeFileSync(policy.transcript_path, stdout + (stderr ? `\n${stderr}` : ''), 'utf8');
 
-  const parsed = parseProviderEvents(policy.provider, `${stdout}\n${stderr}`);
+  const parsed = parseProviderEvents(policy.provider, policy.bounded_fallback || policy.codex_provider ? stdout : `${stdout}\n${stderr}`);
   const providerMetadata = {
+    elapsed_ms: Date.now() - startedAt,
     session_id: parsed.session_id,
     effective_model: parsed.effective_model || UNKNOWN,
     fallback_refusal_reason: parsed.fallback_refusal_reason || null,
@@ -2286,6 +2345,7 @@ function runAdapter(policy, options = {}) {
     output_tokens: parsed.usage?.output_tokens ?? null,
     total_tokens: parsed.usage?.total_tokens ?? null,
     estimated_cost_usd: parsed.usage?.estimated_cost_usd ?? null,
+    ...(policy.codex_provider ? qualification.observed(parsed.events, wire.response) : {}),
   };
   const forbidden = forbiddenFromProviderEvents(parsed, policy.never_without_human, policy.denied_tools);
   if (forbidden) {
@@ -2301,7 +2361,11 @@ function runAdapter(policy, options = {}) {
     };
   }
 
-  if (result.error || result.signal === 'SIGTERM' || result.status !== 0) {
+  const terminal = parsed.events.findLast(event => event.type === 'result');
+  const boundedFailure = policy.bounded_fallback && (!terminal || terminal.is_error || terminal.subtype !== 'success'
+    || !parsed.events.some(e => e.type === 'assistant' && e.message?.model)
+    || parsed.events.some(e => e.type === 'assistant' && ![policy.requested_model, policy.fallback_model].includes(e.message?.model)));
+  if (boundedFailure || result.error || result.signal === 'SIGTERM' || result.status !== 0) {
     return {
       status: 'adapter_failed',
       entry: {
@@ -2309,7 +2373,7 @@ function runAdapter(policy, options = {}) {
         ...providerMetadata,
         exit_code: result.status,
         stop_reason: 'adapter_failed',
-        failure: result.error?.message || result.signal || stderr,
+        failure: result.error?.message || result.signal || stderr || (boundedFailure ? 'Bounded route lacks a successful attributed result' : null),
       },
     };
   }
@@ -2326,6 +2390,7 @@ function runAdapter(policy, options = {}) {
       ...providerMetadata,
       exit_code: 0,
       final_response_chars: (parsed.final_text || stdout).length,
+      output_sha256: createHash('sha256').update(parsed.final_text || stdout).digest('hex'),
       tool_event_count: parsed.tool_events.length,
       stop_reason: 'gate_rerun_required',
       forbidden_action_detected: false,
@@ -2612,6 +2677,10 @@ function runLoopBody(options) {
       }
     }
 
+    if (policy.bounded_fallback) {
+      buildAdapterCommand(policy);
+      if (!confirmation?.valid) throw Error('bounded_fallback requires run-scoped routing confirmation');
+    }
     const prompt = options.prompt ? { promptPath: options.prompt } : materializeStagePrompt(contract, { ...options, contractPath, slug });
     const shadowTask = contract.routing_shadow ? {
       taskFamilyId: contract.routing_task_family || contract.input_artifact,
@@ -2625,9 +2694,13 @@ function runLoopBody(options) {
     } : null;
     const shadowReceipt = policy.dry_run || options.adapterDryRun ? null : routingShadow.begin(process.cwd(), contract.routing_shadow, shadowTask);
     if (shadowReceipt) appendLedger(ledgerPath, { event: 'routing_shadow_begin', stage: contract.current_stage_or_rail, ...shadowReceipt });
-    const discoveryBatch = contract.loop === 'feature-build' && contract.current_stage_or_rail === '5_impl' && !policy.dry_run && !options.adapterDryRun ? `runner-${runId}-${Date.now()}` : null;
-    if(discoveryBatch) require('./specflow-specification.cjs').beginBatch(contract.repository_root || process.cwd(),loadDataFile(contract.tier_record),discoveryBatch);
+    let discoveryBatch = null;
+    const beginDiscovery = () => {
+      discoveryBatch = contract.loop === 'feature-build' && contract.current_stage_or_rail === '5_impl' && !policy.dry_run && !options.adapterDryRun ? `runner-${runId}-${Date.now()}` : null;
+      if(discoveryBatch) require('./specflow-specification.cjs').beginBatch(contract.repository_root || process.cwd(),loadDataFile(contract.tier_record),discoveryBatch);
+    };
     const adapterResult = runAdapter(policy, {
+      contractPath, ledgerPath, runId, confirmation, beginDiscovery,
       dryRun: options.adapterDryRun,
       promptPath: prompt.promptPath,
       stage: contract.current_stage_or_rail,
@@ -2648,7 +2721,9 @@ function runLoopBody(options) {
       prompt_path: prompt.promptPath,
       routing_path: routed?.routingPath || null,
       policy_id: routed?.policyId || policy.id,
-      model_confirmation: routed ? 'confirmed' : null,
+      run_id: runId,
+      input_artifact: contract.input_artifact,
+      model_confirmation: confirmation?.valid ? 'confirmed' : null,
       model_confirmation_run_id: confirmation?.run_id || null,
       routing_semantic_sha256: confirmation?.routing_semantic_sha256 || null,
     });

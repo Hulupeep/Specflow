@@ -446,3 +446,31 @@ five-hour limit is insufficient. When two windows are present both must
 pass. Never split the same account quota between hosts or infer a new
 allowance from a model change. Reaching the configured reserve blocks new
 calls even if the account still has included capacity.
+
+### Opt-in Codex stage qualification
+
+Issue #169 retains the active Codex profile for normal work. A qualification
+policy uses the existing `codex-exec` adapter with a `codex_provider` of
+`openai`, `ollama` or `openrouter` and an explicitly requested model. External
+routes require trusted `admission_argv`: the runner appends the requested model
+and requires a successful exit before dispatch. The host owns capacity and
+shared daily spend policy. The OpenRouter cohort accepts a single fixed free
+catalogue ID. The stage uses a fresh read-only Codex invocation with no model
+fallback. Historical Claude fallback coverage lives only in the test fixtures.
+
+Run the matched Linux experiment with
+`node tests/qualification/169/run.cjs /absolute/new-results /absolute/host-admission`
+on an admitted worker. The admission executable receives provider and model.
+An OpenRouter key is supplied through the worker environment. The comparison
+includes two independent SQLite oracles for synthetic JSON repairs. Keep
+transcripts in the private results directory. Publish sanitized rows after
+checking them. Unavailable admission and missing native attribution are
+explicit outcomes. A matching answer alone cannot establish the serving model.
+
+For OpenRouter, reconcile completed stages with the provider's generation API:
+`node tests/qualification/169/verify-openrouter.cjs /absolute/results/results.json`.
+This read-only check joins on the unique native generation ID and checks the
+catalogue revision, upstream provider, tokens, completion, zero charge and
+SQL result. The public CLI summary can omit these fields. The runner extracts
+terminal Responses SSE metadata and discards the raw SSE trace. Missing native
+metadata leaves a cohort unverified, including on subscription transports.

@@ -1,0 +1,58 @@
+# Opt-in qualification profile. Set each max_budget_usd from an operator grant.
+# Missing caps intentionally prevent provider execution.
+defaults:
+  confirm_models: true
+routing_profile:
+  id: claude-split-qualification
+  runtime: claude-code
+  normal_review: {method: fresh-native, policy: reviewer}
+policies:
+  planner:
+    adapter_policy: &planner
+      id: planner
+      role: planner
+      provider: claude-print
+      command: claude
+      requested_model: claude-opus-5-5
+      effort: high
+      billing: api
+      cost: expensive
+      timeout_seconds: 300
+      max_iterations: 1
+      args: [-p, --output-format, stream-json, --permission-mode, dontAsk, --no-session-persistence]
+      allowed_tools: [Read, Grep, Glob]
+      denied_tools: [Bash]
+      never_without_human: [git push, open PR, merge, production deploy, --no-verify, override contract]
+      transcript_path: .specflow/runs/<slug>/adapter/<stage>-planner.jsonl
+      output_path: .specflow/runs/<slug>/adapter/<stage>-planner.md
+  coder:
+    adapter_policy:
+      <<: *planner
+      id: coder
+      role: implementer
+      requested_model: claude-sonnet-5-5
+      fallback_model: claude-opus-5-5
+      bounded_fallback: true
+      effort: medium
+      allowed_tools: [Read, Grep, Glob, Write, Edit]
+      transcript_path: .specflow/runs/<slug>/adapter/<stage>-coder.jsonl
+      output_path: .specflow/runs/<slug>/adapter/<stage>-coder.md
+  reviewer:
+    adapter_policy:
+      <<: *planner
+      id: reviewer
+      role: verifier
+      transcript_path: .specflow/runs/<slug>/adapter/<stage>-reviewer.jsonl
+      output_path: .specflow/runs/<slug>/adapter/<stage>-reviewer.md
+routes:
+  spec-build:
+    discover: planner
+    draft: planner
+    adversary: reviewer
+    tickets: coder
+  feature-build:
+    2_contract: coder
+    3_e2e: coder
+    4_oracle: coder
+    5_impl: coder
+    5_review: reviewer
