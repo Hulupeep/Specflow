@@ -113,7 +113,7 @@ function bundle(source) {
   return result;
 }
 function install(source,root,{held=false,beforeWrite,requestedRuntime=null}={}) {
-  if(requestedRuntime&&!['codex','claude-code'].includes(requestedRuntime))throw Error('Use --runtime codex|claude-code');
+  if(requestedRuntime&&!['codex','claude-code','antigravity'].includes(requestedRuntime))throw Error('Use --runtime codex|claude-code|antigravity');
   if(!held)return lock(root,()=>install(source,root,{held:true,beforeWrite,requestedRuntime}));
   const dir=path.join(base(root),'runtime-update'), next=bundle(source), stagedVersion=hash(JSON.stringify(next)), pendingRunIds=unfinished(root);
   const manifest=path.join(source,'package.json');

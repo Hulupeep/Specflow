@@ -156,8 +156,10 @@ function verifyIndependentReviewReceipt(root, review) {
   const events = raw.trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
   const wrapper = events.findLast(event=>event.type==='result' || event.structured_output);
   const provider = round.scopedReview?.identity?.provider;
+  const agyResult = provider === 'agy' ? events.findLast(event => event.event === 'result')?.result : null;
   let peerResult;
   if (provider === 'claude') peerResult = wrapper?.structured_output;
+  else if (provider === 'agy') peerResult = agyResult?.structured_output;
   else if (provider === 'codex') {
     const file = `${roundRel}/response.json`, bytes = fs.readFileSync(policy.localFile(root,file));
     if (!execution.responseSha256 || crypto.createHash('sha256').update(bytes).digest('hex') !== execution.responseSha256)
@@ -166,8 +168,10 @@ function verifyIndependentReviewReceipt(root, review) {
   } else throw Error('Unsupported native review provider');
   const nativeCompleted = provider === 'claude'
     ? Boolean(wrapper && !wrapper.is_error)
-    : events.some(event => event.type === 'turn.completed') &&
-      !events.some(event => event.type === 'turn.failed' || event.type === 'error');
+    : provider === 'agy'
+      ? Boolean(agyResult && agyResult.status === 'SUCCESS' && peerResult)
+      : events.some(event => event.type === 'turn.completed') &&
+        !events.some(event => event.type === 'turn.failed' || event.type === 'error');
   if (!nativeCompleted || peerResult?.outcome !== 'accepted')
     throw Error('Native peer did not produce an accepted review');
   const receipts = require('./duo-review-receipts.cjs');
