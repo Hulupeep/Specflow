@@ -66,7 +66,10 @@ function checkLive(g, role, model, effort, live) {
     live.accountHash !== g.accountHash ||
     live.creditsDisabled !== true ||
     live.limited !== false ||
-    live.windows?.length !== 2 ||
+    !Array.isArray(live.windows) ||
+    (live.weeklyOnly === true
+      ? live.plan !== 'pro' || live.windows.length !== 1 || live.windows[0]?.durationMins !== 10080
+      : live.windows.length !== 2) ||
     live.windows.some(
       (w) =>
         !Number.isFinite(w?.used) ||

@@ -31,14 +31,30 @@ function snapshot(account, limits, models) {
     });
   }
   const r = limits.rateLimits;
+  // A unified Pro account explicitly returns a weekly primary and a null
+  // secondary. Omitted telemetry, other buckets and shorter windows are
+  // not evidence that the five-hour constraint has been removed.
+  const weeklyOnly =
+    signedIn && who.planType === 'pro' && r?.planType === 'pro' &&
+    r.limitId === 'codex' && r.primary?.windowDurationMins === 10080 &&
+    r.secondary === null;
+  const windows = weeklyOnly ? [r.primary] : [r?.primary, r?.secondary];
+  const balance = r?.credits?.balance;
+  const noBalance = balance === 0 || (typeof balance === 'string' && /^0(?:\.0+)?$/.test(balance));
   return {
     provider: 'codex-exec',
     accountHash,
     catalogue,
     plan: who?.planType ?? null,
-    creditsDisabled: r?.credits ? r.credits.hasCredits === false && r.credits.unlimited === false : null,
+    creditsDisabled: r?.credits
+      ? r.credits.hasCredits === false && r.credits.unlimited === false &&
+        (noBalance || (!weeklyOnly && balance == null))
+      : null,
     limited: !!(r?.rateLimitReachedType || r?.spendControlReached),
-    windows: [r?.primary, r?.secondary].map((w) => w && { used: w.usedPercent, reset: w.resetsAt }),
+    weeklyOnly: Boolean(weeklyOnly),
+    windows: windows.map((w) => w && {
+      used: w.usedPercent, reset: w.resetsAt, durationMins: w.windowDurationMins,
+    }),
   };
 }
 

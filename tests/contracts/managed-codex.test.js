@@ -276,3 +276,41 @@ test('copied runtime verifies the managed template from its embedded kit and rej
   fs.appendFileSync(path.join(embedded, 'templates/adapter-policies', runtime.RUNTIMES.codex), ' ');
   expect(runtime.verifyRuntimeRouting({ sourceRoot: targetRoot, targetRoot }).ok).toBe(false);
 });
+
+describe('shared weekly ChatGPT Pro allowance', () => {
+  const pro = { account: { ...account.account, planType: 'pro' } };
+  const bucket = {
+    planType: 'pro',
+    limitId: 'codex',
+    primary: { ...window, windowDurationMins: 10080 },
+    secondary: null,
+    credits: { hasCredits: false, unlimited: false, balance: '0' },
+  };
+  const read = (update = {}, who = pro) =>
+    snapshot(who, { rateLimits: { ...bucket, ...update } }, [model(astra)]);
+  function check(data) {
+    managed.checkLive({ ...grant, accountHash: read().accountHash }, 'verifier', astra, 'high', data);
+  }
+  test('admits explicit weekly-only evidence and enforces the reserve exactly', () => {
+    expect(read().windows).toHaveLength(1);
+    check(read());
+    expect(() => check(read({ primary: { ...bucket.primary, usedPercent: 92 } }))).toThrow(/headroom/);
+    expect(() => check(read({ primary: { ...bucket.primary, resetsAt: 1 } }))).toThrow(/headroom/);
+  });
+  test('a second window is always enforced', () => {
+    check(read({ secondary: { ...window, windowDurationMins: 300 } }));
+    expect(() => check(read({ secondary: { ...window, usedPercent: 100 } }))).toThrow(/headroom/);
+  });
+  test.each([
+    { primary: null }, { primary: window }, { primary: { ...window, windowDurationMins: 300 } },
+    { secondary: undefined }, { secondary: false }, { limitId: 'other' }, { planType: 'plus' },
+    { credits: null }, { credits: { ...bucket.credits, balance: undefined } },
+    { credits: { ...bucket.credits, balance: '12' } }, { spendControlReached: true },
+  ])('refuses incomplete or conflicting evidence %j', (update) => {
+    expect(() => check(read(update))).toThrow(/headroom/);
+  });
+  test('does not infer a unified plan for a different account', () => {
+    expect(read({}, account).weeklyOnly).toBe(false);
+    expect(() => check(read({}, account))).toThrow(/headroom/);
+  });
+});
