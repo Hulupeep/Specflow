@@ -2,7 +2,7 @@
 // Read-only installation identity inspection. No provider calls or repairs.
 const fs=require('fs'),path=require('path'),crypto=require('crypto'),yaml=require('./vendor/js-yaml/js-yaml.cjs');
 const routing=require('./runtime-routing.cjs'),runtime=require('./duo-runtime.cjs');
-const z=require('./vendor/zod/index.cjs'),text=z.string().min(1),digest=z.string().regex(/^[a-f0-9]{64}$/),host=z.enum(['codex','claude-code']);
+const z=require('./vendor/zod/index.cjs'),text=z.string().min(1),digest=z.string().regex(/^[a-f0-9]{64}$/),host=z.enum(['codex','claude-code','antigravity']);
 const DoctorResult=z.object({
  status:z.enum(['healthy','repair_required','runtime_ambiguous']),specflowVersion:text,detectedRuntime:host.nullable(),activeRoutingProfile:text.nullable(),routingOwnership:z.enum(['managed','custom','missing']),
  findings:z.array(z.object({code:text,severity:z.enum(['error','warning','info']),message:text,repairCommand:text.optional()}).strict()),

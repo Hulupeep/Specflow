@@ -20,7 +20,7 @@ function invocation(provider,dir,github=null,reviewerModel=null,{purpose='duo',o
   if (provider === 'claude') return { exe: 'claude', env, args: ['-p', '--effort', 'medium', '--append-system-prompt', transport, '--output-format', 'stream-json', '--verbose', '--json-schema', JSON.stringify(providerSchema(outputSchema,'claude')), '--permission-mode', 'dontAsk', '--tools', github ? 'Read,Glob,Grep,Bash' : 'Read,Glob,Grep', '--allowedTools', ['Read,Glob,Grep', ...(github ? reads.flatMap(cmd => [`Bash(gh ${cmd})`, `Bash(gh ${cmd} *)`]) : [])].join(','), '--disable-slash-commands', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--no-session-persistence', '--setting-sources', '', '--safe-mode'] };
   if (provider === 'agy') {
     if (reviewerModel && !/^(?:gemini|claude|gpt)[A-Za-z0-9._-]*$/.test(reviewerModel)) throw Error('Antigravity scoped review requires an explicit supported model ID');
-    const agyPrompt = `You are a read-only ${purpose} reviewer. First read prompt.txt and request.json in this workspace with read_file, then read every requiredReads path in this workspace with read_file before deciding. Do not edit files, run shell commands, or invoke another model. Return one JSON object matching schema.json.`;
+    const agyPrompt = `You are a read-only ${purpose} reviewer. Call read_file on prompt.txt, request.json, goal.md, commits.txt, diff.patch, index.patch, manifest.json (even when a file such as index.patch is empty), and EVERY path listed in request.json's requiredReads before deciding. Do not skip any requiredReads file. Do not edit files, run shell commands, or invoke another model. Return only one JSON object matching schema.json.`;
     return {
       exe: 'agy',
       env,

@@ -131,16 +131,16 @@ function collect(events, round, allowed, { coverage = false } = {}) {
       const target = su.tool_info?.parameters?.Path;
       const out = typeof su.tool_info?.output === 'string' ? su.tool_info.output.trim() : '';
       const summary = /^(\d+)\s+lines?,\s+(\d+)\s+bytes?$/.exec(out);
-      if (typeof target === 'string' && summary) {
+      if (typeof target === 'string' && (summary || out === '')) {
         const name = relative(target);
         if (allow.has(name) && name !== '..' && !name.startsWith('../') && !path.isAbsolute(name)) {
           try {
             const fullPath = path.join(round, name);
             const rawBytes = fs.readFileSync(fullPath);
-            const reportedBytes = Number(summary[2]);
+            const reportedBytes = summary ? Number(summary[2]) : 0;
             const start = Number(su.tool_info.parameters.StartLine || 1);
             const end = su.tool_info.parameters.EndLine ? Number(su.tool_info.parameters.EndLine) : Infinity;
-            const validSize = rawBytes.length === 0 ? reportedBytes === 0 : reportedBytes > 0 && reportedBytes <= rawBytes.length;
+            const validSize = rawBytes.length === 0 ? (summary ? reportedBytes === 0 : out === '') : (!!summary && reportedBytes > 0 && reportedBytes <= rawBytes.length);
             if (validSize) {
               const isFull = !su.tool_info.parameters.StartLine && !su.tool_info.parameters.EndLine && reportedBytes === rawBytes.length;
               add(target, 'read_file', `step-${su.step_index}`, isFull ? 'full' : 'partial', rawBytes, isFull ? [] : [[start, end]]);
