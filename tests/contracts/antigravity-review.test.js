@@ -263,6 +263,61 @@ describe('Antigravity fresh-native reviewer contract', () => {
     }
   });
 
+  test('collects 0-byte agy read_file receipt when tool_info.output is omitted, while still rejecting omitted output for non-empty files', () => {
+    const round = fs.mkdtempSync(path.join(os.tmpdir(), 'specflow-agy-empty-'));
+    try {
+      fs.writeFileSync(path.join(round, 'index.patch'), '');
+      fs.writeFileSync(path.join(round, 'diff.patch'), 'diff --git a/x b/x\n');
+      const events = [
+        {
+          event: 'step_update',
+          step_update: {
+            step_index: 1,
+            state: 'DONE',
+            step_type: 'tool',
+            tool_name: 'read_file',
+            tool_info: { name: 'read_file', parameters: { Path: path.join(round, 'index.patch') } },
+          },
+        },
+        {
+          event: 'step_update',
+          step_update: {
+            step_index: 2,
+            state: 'DONE',
+            step_type: 'tool',
+            tool_name: 'read_file',
+            tool_info: { name: 'read_file', parameters: { Path: path.join(round, 'diff.patch') } },
+          },
+        },
+      ];
+      const collected = receipts.collect(events, round, ['index.patch', 'diff.patch'], { coverage: true });
+      expect(collected.inspected).toEqual(['index.patch']);
+      expect(collected.receipts).toHaveLength(1);
+      expect(collected.receipts[0]).toMatchObject({ path: 'index.patch', tool: 'read_file', extent: 'full' });
+    } finally {
+      fs.rmSync(round, { recursive: true, force: true });
+    }
+  });
+
+  test('specflow-doctor accepts antigravity runtime without schema errors', () => {
+    const doctor = require('../../scripts/specflow-doctor.cjs');
+    const root = mkRepo();
+    try {
+      runtimeRouting.installRuntimeRouting({
+        sourceRoot: SOURCE_ROOT,
+        targetRoot: root,
+        runtime: 'antigravity',
+        interactive: false,
+      });
+      const report = doctor.inspect({ targetRoot: root, sourceRoot: SOURCE_ROOT });
+      expect(report.installedRuntime).toBe('antigravity');
+      expect(report.requestedRuntime).toBe('antigravity');
+      expect(report.activeRoutingProfile).toBe('antigravity-ultra');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('explicit duo-build rejects antigravity without fresh-native assignment', () => {
     const root = mkRepo();
     try {
