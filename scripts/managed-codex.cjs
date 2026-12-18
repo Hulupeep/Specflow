@@ -144,25 +144,44 @@ function verifyInvocation(root, policy) {
     throw Error('Invalid managed Codex invocation');
 }
 function identity(events, requested) {
-  if (
-    events.some(
-      (e) => e.type === 'turn.failed' || e.type === 'error' || e.fallback_model || e.fallback_reason,
-    )
-  )
-    throw Error('Failed or substituted Codex execution cannot prove model identity');
-  const models = events
-    .flatMap((e) => [
-      e.effective_model,
-      e.actual_model,
-      e.model,
-      e.model_id,
-      e.modelId,
-      e.response?.model,
-      e.message?.model,
-    ])
-    .filter((x) => x != null);
-  if (!models.length || models.some((m) => m !== requested))
-    throw Error('Missing or conflicting effective Codex model identity');
+  function reject() {
+    throw Error('Missing, failed, substituted or conflicting effective Codex model identity');
+  }
+  if (!Array.isArray(events) || typeof requested !== 'string' || !requested.trim()) reject();
+  let completed = false;
+  let observed = false;
+  let pending = false;
+  for (const event of events) {
+    if (!event || typeof event !== 'object') reject();
+    if (['error', 'turn.failed', 'turn.cancelled', 'response.failed', 'response.incomplete',
+      'response.cancelled'].includes(event.type)) reject();
+    for (const part of [event, event.response, event.message]) {
+      if (!part) continue;
+      if (part.fallback_model || part.fallback_reason || part.error) reject();
+      if ([part.effective_model, part.actual_model, part.model, part.model_id, part.modelId]
+        .some(value => value != null && value !== requested)) reject();
+    }
+    if (event.type === 'turn.started') {
+      if (pending) reject();
+      pending = true;
+      observed = false;
+    }
+    // A configured or advertised model is never evidence that it served a turn.
+    if (event.type === 'response.completed') {
+      if (event.response?.model !== requested ||
+          (event.response.status != null && event.response.status !== 'completed')) reject();
+      observed = true;
+      completed = true;
+    }
+    if (event.type === 'turn.completed') {
+      if (!observed && ![event.effective_model, event.actual_model, event.model, event.model_id,
+        event.modelId].includes(requested)) reject();
+      observed = false;
+      pending = false;
+      completed = true;
+    }
+  }
+  if (!completed || pending) reject();
   return requested;
 }
 function reviewArgs(args, assignment) {
