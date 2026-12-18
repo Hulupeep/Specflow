@@ -149,7 +149,10 @@ function startLocked(root, target, builder, context, hostSession, assignment) {
   const goal = `# Shared ${assignment?'fresh-native':'duo-build'} goal\n\nSource: ${context.goal}\n\n${read(safe(root, context.goal))}\n\n## Bounded run objective\n${context.objective}\n\n## Finish condition\n${context.finish}\n\nAcceptance source: ${context.task}\nReferences: ${(context.references || []).join(', ')}\n\nSource documents remain authoritative. Neither agent may weaken acceptance.\n`;
   const state = { version: 1, id, root, target, builder, context, pinned, goalHash: hash(goal), history: [], outcome: 'blocked', blocker: 'No batch reviewed', next: 'Build a coherent batch and collect raw evidence' };
   if(assignment){state.reviewAssignment=assignment;state.reviewMethod='fresh-native';}
-  state.reviewControl = continuation.create(context.reviewPolicy);
+  if(assignment?.grant_sha256 && context.reviewPolicy?.usageMode && context.reviewPolicy.usageMode!=='subscription')
+    throw Error('Managed Codex review requires subscription usage');
+  state.reviewControl = continuation.create(assignment?.grant_sha256
+    ? {...context.reviewPolicy,usageMode:'subscription'} : context.reviewPolicy);
   state.typesafe = typesafe.config({}, context.typesafe || {});
   if (state.typesafe.envFile) state.typesafe.envFile = path.resolve(root, state.typesafe.envFile);
   progress.upgrade(state); actions.upgrade(state); progress.addIndex(state, index); inheritScopedFindings(root, state); progress.claim(state, builder);
@@ -1140,6 +1143,7 @@ function reviewLocked(root, dir, state, batch, invoke) {
     const requestedModel=assignment?.reviewer_model || state.context.specification?.reviewerModel || null;
     if(state.context.specification?.targetTier && transportBuilder==='claude-code' && invoke===command && !requestedModel) throw Error('Scoped Codex review requires specification.reviewerModel: select the already approved model explicitly so CLI identity is auditable; no review allowance was consumed');
     const spec = invocation(transportBuilder, round, github, requestedModel);
+    if(assignment?.grant_sha256)require('./managed-codex.cjs').reviewArgs(spec.args,assignment);
     if(spec.exe==='codex')write(path.join(round,'schema.json'),providerSchema(reviewSchema,'codex'));
     if(assignment && spec.exe==='claude' && requestedModel)spec.args.push('--model',requestedModel);
     if (spec.env.XDG_CACHE_HOME) fs.mkdirSync(path.join(spec.env.XDG_CACHE_HOME, 'gh'), { recursive: true });
@@ -1220,7 +1224,7 @@ function reviewLocked(root, dir, state, batch, invoke) {
       const rows = result.specification_findings;
       if (!Array.isArray(rows) || rows.length !== result.findings.length || new Set(rows.map(r => r.id)).size !== rows.length || rows.some(r => !result.findings.some(f => f.id === r.id))) throw Error('Scoped classification must cover exactly the peer blocking findings');
       const ref = file => ({ path: file, sha256: hash(fs.readFileSync(safe(root, file))) });
-      const identityModel = events.find(e => e.type === 'system' && e.model)?.model || events.find(e => e.message?.model)?.message.model || events.find(e => e.model)?.model;
+      const identityModel = assignment?.grant_sha256 ? require('./managed-codex.cjs').identity(events,requestedModel) : events.find(e => e.type === 'system' && e.model)?.model || events.find(e => e.message?.model)?.message.model || events.find(e => e.model)?.model;
       const model = identityModel || requestedModel || (invoke === command ? 'unknown' : 'simulated-provider');
       const family = /^claude/.test(model) ? 'claude' : /^(gpt|o[134]|codex)/.test(model) ? 'gpt' : invoke === command ? 'unknown' : transportBuilder === 'codex' ? 'claude' : 'gpt';
       if (family === 'unknown') throw Error('Required reviewer model identity unavailable in native metadata');

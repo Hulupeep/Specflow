@@ -172,6 +172,12 @@ function worker(o){
    if(effort&&!['low','medium','high','xhigh','ultracode'].includes(effort))throw Error('Unsupported critic effort');
    if(provider==='claude'){spec.args.push('--model',model);if(effort)spec.args[spec.args.indexOf('--effort')+1]=effort;}
    else if(effort)spec.args.splice(spec.args.length-1,0,'-c','model_reasoning_effort='+JSON.stringify(effort));
+   if(o.policy.grant_sha256){
+     const managed=require('./managed-codex.cjs');
+     if(provider!=='codex'||o.policy.billing!=='subscription_cli')throw Error('Managed reviewer requires Codex subscription');
+     managed.preflight(o.root,o.policy.grant_sha256,'verifier',model,effort);
+     spec.args.splice(spec.args.length-1,0,...managed.flags);
+   }
    spendPolicy.apply(spec.args,spendPolicy.resolve(o.policy));
    immutable(path.join(dir,'invocation.json'),{...spec,purpose:'advisory'});
    const frozenControl=Object.fromEntries(['request.json','manifest.json','diff.patch','index.patch','accepted-ticket.json','schema.json','invocation.json'].map(f=>[f,hash(fs.readFileSync(path.join(dir,f)))]));
@@ -192,7 +198,7 @@ function worker(o){
    if(out.error||out.status!==0)throw Error(out.error==='ETIMEDOUT'?'Native critic timed out':`Native critic unavailable (${out.error||'exit '+out.status}); raw stderr retained privately`);
    r.execution_status='invalid';
    const events=fs.readFileSync(path.join(dir,'stdout.txt'),'utf8').trim().split('\n').filter(Boolean).map(JSON.parse),wrapper=events.findLast(e=>e.type==='result'||e.structured_output);
-   r.served_model=events.find(e=>e.type==='system'&&e.model)?.model||events.find(e=>e.message?.model)?.message.model||events.find(e=>e.model)?.model||null;
+   r.served_model=o.policy.grant_sha256?require('./managed-codex.cjs').identity(events,model):events.find(e=>e.type==='system'&&e.model)?.model||events.find(e=>e.message?.model)?.message.model||events.find(e=>e.model)?.model||null;
    if(wrapper?.is_error)throw Error('Native critic reported an error');
    const access=receipts.collect(events,dir,[...requiredReads,...Object.keys(frozen.files).map(p=>'tree/'+p)],{coverage:true});immutable(path.join(dir,'access-receipts.json'),access);
    const missing=requiredReads.filter(x=>!access.inspected.includes(x));if(missing.length)throw Error('Missing native content reads: '+missing.join(', '));

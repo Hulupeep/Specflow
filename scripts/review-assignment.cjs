@@ -23,11 +23,12 @@ function resolve(root,record,sourceRoot=path.resolve(__dirname,'..')) {
   if(verified.status!=='ok')throw Error('Custom routing is preserved; fresh-native requires a verified managed assignment');
   const yaml=require('./vendor/js-yaml/js-yaml.cjs');
   const active=path.join(root,'.specflow/adapter-routing.yml'), p=yaml.load(fs.readFileSync(active,'utf8'));
-  if(fileHash(active)!==fileHash(path.join(sourceRoot,'templates/adapter-policies',routing.RUNTIMES[verified.runtime])))throw Error('Managed active profile differs from the trusted shipped assignment');
+  if(!verified.grant_sha256 && fileHash(active)!==fileHash(path.join(sourceRoot,'templates/adapter-policies',routing.RUNTIMES[verified.runtime])))throw Error('Managed active profile differs from the trusted shipped assignment');
   const r=p.routing_profile.normal_review, policy=p.policies[r.policy].adapter_policy;
   if(policy.role!=='verifier'||policy.session_id)throw Error('Fresh-native requires a fresh critic policy');
-  const files=[active,path.join(root,'.specflow/install-state.yml'),path.join(sourceRoot,'templates/adapter-policies',routing.RUNTIMES[verified.runtime])];
+  const files=[active,path.join(root,'.specflow/install-state.yml'),verified.catalogue_template||path.join(sourceRoot,'templates/adapter-policies',routing.RUNTIMES[verified.runtime])];
   const value={version:1,method:'fresh-native',purpose:'preparation',runtime:verified.runtime,profile_id:p.routing_profile.id,profile_sha256:fileHash(active),policy_id:r.policy,policy_sha256:digest(policy),reviewer_model:policy.requested_model||policy.model||null,files:Object.fromEntries(files.map(f=>[f,fileHash(f)]))};
+  if(verified.grant_sha256) Object.assign(value,{grant_sha256:verified.grant_sha256,reviewer_effort:policy.effort});
   issued.add(value);return Object.freeze(value);
 }
 function trusted(value){return issued.has(value);}
@@ -36,6 +37,15 @@ function validate(root,value) {
   if(value?.version!==1||value.method!=='fresh-native'||value.purpose!=='preparation'||!['codex','claude-code'].includes(value.runtime))throw Error('Invalid pinned native review assignment');
   if(!Object.hasOwn(value.files||{},path.join(root,'.specflow/adapter-routing.yml')))throw Error('Review assignment belongs to another repository');
   for(const [file,hash]of Object.entries(value.files)) if(fileHash(file)!==hash)throw Error(`Pinned review assignment changed: ${file}; retain this run and rebind/review current policy in a linked scope`);
+  const current=require('./vendor/js-yaml/js-yaml.cjs').load(fs.readFileSync(path.join(root,'.specflow/adapter-routing.yml'),'utf8'));
+  if(current?.routing_profile?.grant_sha256 || value.grant_sha256){
+    if(require('./managed-codex.cjs').approval(root).pin!==value.grant_sha256)throw Error('Managed reviewer authorization changed');
+    const pinned=current.policies?.[current.routing_profile?.normal_review?.policy]?.adapter_policy;
+    if(!value.grant_sha256 || value.grant_sha256!==current.routing_profile?.grant_sha256 ||
+       value.runtime!=='codex'||pinned?.role!=='verifier'||value.reviewer_model!==pinned.requested_model||
+       value.reviewer_effort!==pinned.effort||digest(pinned)!==value.policy_sha256)
+      throw Error('Invalid managed reviewer binding');
+  }
   return value;
 }
 function match(record,value){projectPolicy(record);if(digest(record?.profile?.reviewAssignment)!==digest(value))throw Error('Current record is not bound to the selected review assignment; run specflow review bind before gates');}
@@ -55,6 +65,14 @@ function invoke(assignment,exe,args,options){
   const transportBuilder=assignment.runtime==='codex'?'claude-code':'codex';
   const model=assignment.reviewer_model||request.context?.specification?.reviewerModel||null;
   const expected=require('./duo-build.cjs').invocation(transportBuilder,options.cwd,request.github,model);
+  if(assignment.grant_sha256){
+    const managed=require('./managed-codex.cjs');
+    managed.reviewArgs(expected.args,assignment);
+    const active=Object.keys(assignment.files).find(file=>file.endsWith(path.sep+'.specflow'+path.sep+'adapter-routing.yml'));
+    const root=path.dirname(path.dirname(active));
+    validate(root,assignment);
+    managed.preflight(root,assignment.grant_sha256,'verifier',model,assignment.reviewer_effort,options.env);
+  }
   if(exe==='claude'){
     expected.args[expected.args.indexOf('--json-schema')+1]=JSON.stringify(JSON.parse(fs.readFileSync(path.join(options.cwd,'schema.json'),'utf8')));
     if(model)expected.args.push('--model',model);
@@ -68,7 +86,7 @@ function invoke(assignment,exe,args,options){
     const wrapper=events.findLast(e=>e.type==='result'||e.structured_output);
     response=exe==='claude'?(wrapper?.structured_output||JSON.parse(wrapper?.result)):JSON.parse(fs.readFileSync(path.join(options.cwd,'response.json'),'utf8'));
   }catch{/* The owning protocol validator reports malformed native output. */}
-  const served=events.find(e=>e.type==='system'&&e.model)?.model||events.find(e=>e.message?.model)?.message.model||events.find(e=>e.model)?.model;
+  const served=assignment.grant_sha256 ? require('./managed-codex.cjs').identity(events,model) : events.find(e=>e.type==='system'&&e.model)?.model||events.find(e=>e.message?.model)?.message.model||events.find(e=>e.model)?.model;
   const handle=Object.freeze({});nativeCalls.set(handle,{assignment:digest(assignment),provider:exe,raw:sha(raw),events,response,request,requestHash,requestFile,model:served||model});
   return {raw:result.stdout||'',stderr:result.stderr||'',handle};
 }
