@@ -66,7 +66,7 @@ node /absolute/path/to/specflow-kit/bin/specflow.js kit-check
 node /absolute/path/to/specflow-kit/bin/specflow.js kit-check --stamp /absolute/path/to/copied/Specflow
 ```
 
-Every `specflow` command and the installed `scripts/duo-build.cjs` print one stderr line when the kit is behind origin/main or cannot be identified. Set `SPECFLOW_KIT_CHECK=0` to turn it off.
+Every `specflow` command and the installed `scripts/duo-build.cjs` print one stderr line when the kit is behind origin/main or cannot be identified. A kit installed from npm is compared with the latest published release instead of origin/main. Set `SPECFLOW_KIT_CHECK=0` to turn it off.
 
 ## Use as a Claude Code plugin
 

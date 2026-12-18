@@ -1,6 +1,6 @@
 {
   "name": "@colmbyrne/specflow",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "description": "Specs that enforce themselves. Contract tests, journey hooks, and agent orchestration for LLM-driven development.",
   "license": "MIT",
   "repository": {
@@ -44,10 +44,11 @@
     "docs/contracts/feature_native_commands.yml",
     "docs/contracts/feature_native_hooks.yml",
     "docs/contracts/feature_pr_handoff.yml",
-    "docs/improve-prebuild-recovery.md"
+    "docs/improve-prebuild-recovery.md",
+    ".specflow-kit.json"
   ],
   "scripts": {
-    "prepack": "node scripts/native-plugin.cjs --check && node scripts/vendor-runtime.cjs --check && node scripts/sync-loop-templates.cjs --check && node scripts/normalize-eol.cjs",
+    "prepack": "node scripts/native-plugin.cjs --check && node scripts/vendor-runtime.cjs --check && node scripts/sync-loop-templates.cjs --check && node scripts/normalize-eol.cjs && node scripts/kit-freshness.cjs --release-stamp",
     "prepublishOnly": "node scripts/native-plugin.cjs --check && node scripts/vendor-runtime.cjs --check && node scripts/sync-loop-templates.cjs --check && node scripts/normalize-eol.cjs",
     "sync:loops": "node scripts/sync-loop-templates.cjs",
     "normalize": "node scripts/normalize-eol.cjs",

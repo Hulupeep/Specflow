@@ -119,8 +119,9 @@ function install(source,root,{held=false,beforeWrite,requestedRuntime=null}={}) 
   const manifest=path.join(source,'package.json');
   const metadata=fs.existsSync(manifest)?JSON.parse(fs.readFileSync(manifest)):null;
   // #347: record the installing kit's commit so kit-check can compare installed bytes with origin/main.
-  let commit=null;try{commit=require('./kit-freshness.cjs').identify(source).commit;}catch{/* identity is optional */}
-  const packageIdentity=metadata?{name:metadata.name,version:metadata.version,root:path.resolve(source),manifestSha256:hash(fs.readFileSync(manifest)),...(commit?{commit}:{})}:null;
+  // #349: a released kit is recorded as a release so targets compare by version, not origin/main.
+  let commit=null,release=false;try{const id=require('./kit-freshness.cjs').identify(source);commit=id.commit;release=id.release===true&&id.version===metadata?.version;}catch{/* identity is optional */}
+  const packageIdentity=metadata?{name:metadata.name,version:metadata.version,root:path.resolve(source),manifestSha256:hash(fs.readFileSync(manifest)),...(commit?{commit}:{}),...(release?{release:true}:{})}:null;
   const ownedFile=path.join(dir,'installed.json'), previous=fs.existsSync(ownedFile)?read(ownedFile):{hashes:{}};
   if(pendingRunIds.length) {
     write(path.join(dir,'staged.json'),{files:next,stagedVersion,pendingRunIds,package:packageIdentity,requestedRuntime});
