@@ -146,7 +146,9 @@ function verifyInvocation(root, policy) {
 function identity(events, requested) {
   if (
     events.some(
-      (e) => e.type === 'turn.failed' || e.type === 'error' || e.fallback_model || e.fallback_reason,
+      (e) => e.type === 'turn.failed' || e.type === 'error' || e.fallback_model || e.fallback_reason ||
+        e.method === 'model/rerouted' || e.type === 'model.rerouted' ||
+        e.type === 'response.failed' || e.type === 'response.incomplete',
     )
   )
     throw Error('Failed or substituted Codex execution cannot prove model identity');

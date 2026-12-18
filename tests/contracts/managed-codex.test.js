@@ -192,6 +192,9 @@ test('request and session metadata alone cannot prove a served model', () => {
 test('completed provider responses must agree with the requested model', () => {
   const response = { type: 'response.completed', response: { status: 'completed', model: astra } };
   expect(managed.identity([response], astra)).toBe(astra);
+  expect(() => managed.identity([
+    { method: 'model/rerouted', params: { fromModel: astra, toModel: sol } }, response,
+  ], astra)).toThrow(/identity/);
   expect(() => managed.identity([response], sol)).toThrow(/identity/);
   expect(() => managed.identity([{...response, response: {status: 'failed', model: astra}}], astra)).toThrow(/identity/);
 });
@@ -252,7 +255,13 @@ test('provider listing and dispatch verify the same account and never accept a s
   });
  }else if(process.argv[2]==='exec'){
   fs.appendFileSync(${JSON.stringify(called)},'call\\n');
-  console.log(JSON.stringify({type:'turn.completed',model:process.env.DRIFT?'gpt-6.3-astra':'gpt-6.2-sol'}));
+  if(process.env.USAGE_ONLY){
+    console.log(JSON.stringify({type:'thread.started',thread_id:'test-thread'}));
+    console.log(JSON.stringify({type:'turn.started'}));
+    console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:700,cached_input_tokens:600,output_tokens:45,reasoning_output_tokens:20}}));
+    console.error(JSON.stringify({model:'gpt-6.2-sol'}));
+    process.exitCode=Number(process.env.EXIT_CODE||0);
+  }else console.log(JSON.stringify({type:'turn.completed',model:process.env.DRIFT?'gpt-6.3-astra':'gpt-6.2-sol'}));
  }else process.exit(3);`,
     { mode: 0o700 },
   );
@@ -260,13 +269,23 @@ test('provider listing and dispatch verify the same account and never accept a s
   policy.transcript_path = path.join(parent, 'raw');
   policy.output_path = path.join(parent, 'result');
   const env = { PATH: process.env.PATH };
+  const dry = runner.runAdapter({ ...policy, effective_model: sol }, { cwd: targetRoot, env, dryRun: true });
+  expect(dry.entry.effective_model).toBe('unknown');
   const run = (extra) => runner.runAdapter(policy, { cwd: targetRoot, env: { ...env, ...extra } });
   expect(() =>
     runner.runAdapter({ ...policy, args: [...policy.args, '--model', 'other'] }, { cwd: targetRoot, env }),
   ).toThrow(/Invalid managed/);
   expect(() => run({ NO_SOL: '1' })).toThrow(/unavailable/);
   expect(fs.existsSync(called)).toBe(false);
-  expect(run({ DRIFT: '1' }).entry.stop_reason).toBe('model_identity_unverified');
+  for (const [EXIT_CODE, stop_reason] of [['0', 'model_identity_unverified'], ['1', 'adapter_failed']]) {
+    expect(run({ USAGE_ONLY: '1', EXIT_CODE }).entry).toMatchObject({
+      requested_model: sol, effective_model: 'unknown', stop_reason, input_tokens: 700, output_tokens: 45,
+    });
+    expect(fs.existsSync(policy.output_path)).toBe(false);
+  }
+  expect(run({ DRIFT: '1' }).entry).toMatchObject({
+    stop_reason: 'model_identity_unverified', effective_model: 'unknown',
+  });
   expect(fs.existsSync(policy.output_path)).toBe(false);
   const result = run({});
   expect(result.status).toBe('gate_rerun_required');
@@ -276,7 +295,7 @@ test('provider listing and dispatch verify the same account and never accept a s
     billing: 'subscription_cli',
     grant_sha256: process.env.SPECFLOW_CODEX_GRANT_SHA256,
   });
-  expect(fs.readFileSync(called, 'utf8')).toBe('call\ncall\n');
+  expect(fs.readFileSync(called, 'utf8')).toBe('call\n'.repeat(4));
 });
 
 test('copied runtime verifies the managed template from its embedded kit and rejects drift', () => {

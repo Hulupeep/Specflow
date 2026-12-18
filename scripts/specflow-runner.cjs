@@ -1659,7 +1659,7 @@ function normalizeAdapterPolicy(raw, context = {}) {
   return {
     ...policy,
     requested_model: requestedModel,
-    effective_model: policy.effective_model || UNKNOWN,
+    effective_model: policy.grant_sha256 ? UNKNOWN : policy.effective_model || UNKNOWN,
     role: policy.role || null,
     effort: policy.effort || null,
     fallback_model: policy.fallback_model || null,
@@ -2217,7 +2217,7 @@ function runAdapter(policy, options = {}) {
     role: policy.role || null,
     effort: policy.effort || null,
     requested_model: policy.requested_model || null,
-    effective_model: policy.effective_model || UNKNOWN,
+    effective_model: policy.grant_sha256 ? UNKNOWN : policy.effective_model || UNKNOWN,
     fallback_model: policy.fallback_model || null,
     fallback_refusal_reason: policy.fallback_refusal_reason || null,
     ...adapterSpend.resolve(policy),
@@ -2279,7 +2279,9 @@ function runAdapter(policy, options = {}) {
   const parsed = parseProviderEvents(policy.provider, `${stdout}\n${stderr}`);
   const providerMetadata = {
     session_id: parsed.session_id,
-    effective_model: parsed.effective_model || UNKNOWN,
+    // Never publish an echoed request or a diagnostic as the served identity.
+    // Keep usage on rejected turns and populate the managed model only after verification.
+    effective_model: policy.grant_sha256 ? UNKNOWN : parsed.effective_model || UNKNOWN,
     fallback_refusal_reason: parsed.fallback_refusal_reason || null,
     usage: Object.keys(parsed.usage || {}).length ? parsed.usage : null,
     input_tokens: parsed.usage?.input_tokens ?? null,
@@ -2315,7 +2317,7 @@ function runAdapter(policy, options = {}) {
   }
 
   if(policy.grant_sha256){
-    try { require('./managed-codex.cjs').identity(stdout.trim().split(/\r?\n/).map(JSON.parse),policy.requested_model); }
+    try { providerMetadata.effective_model = require('./managed-codex.cjs').identity(stdout.trim().split(/\r?\n/).map(JSON.parse),policy.requested_model); }
     catch {return {status:'adapter_failed',entry:{...baseEntry,...providerMetadata,exit_code:0,stop_reason:'model_identity_unverified'}};}
   }
   writeFileSync(policy.output_path, parsed.final_text || stdout, 'utf8');
