@@ -27,6 +27,12 @@ function normalizeShellScripts(root) {
 }
 
 const COMMANDS = {
+  models: {
+    usage: 'specflow models list | check | apply [--replace-routing]',
+    desc: 'Inspect Codex account metadata, check an approved grant or install its guarded role choices in this project',
+    run: args => require('../scripts/managed-codex.cjs').cli(args, SPECFLOW_ROOT)
+      .catch(error => { console.error(error.message); process.exitCode = 2; }),
+  },
   doctor: {
     usage: 'specflow doctor [target-dir] [--json]',
     desc: 'Read-only local installation, ownership, runtime and gate-capability diagnostics',

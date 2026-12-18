@@ -289,6 +289,7 @@ function updateRoutingModels(options = {}) {
   if (checked.status !== 'updates_available') return checked;
   const routingPath = checked.routing_path;
   const routing = loadDataFile(routingPath);
+  if(routing.routing_profile?.grant_sha256) throw Error('Reapprove managed model choices instead of rewriting aliases');
   const updated = applyRoutingModelAliasUpdates(routing);
   writeYaml(routingPath, routing);
   return {
@@ -1727,6 +1728,13 @@ function resolveAdapterRouting(options = {}, contract = null) {
   const routing = loadDataFile(routingPath);
   if (!routing || typeof routing !== 'object') throw new Error('adapter routing file must be an object');
   if(routing.routing_profile?.normal_review) require('./runtime-routing.cjs').validateRoleRoutes(routing, resolve(__dirname,'..'));
+  if (routing.routing_profile?.grant_sha256) {
+    const targetRoot=dirname(dirname(resolve(routingPath)));
+    const verified=verifyRuntimeRouting({targetRoot,sourceRoot:resolve(__dirname,'..')});
+    if(resolve(routingPath)!==join(targetRoot,'.specflow','adapter-routing.yml') ||
+       !verified.ok || verified.grant_sha256!==routing.routing_profile.grant_sha256)
+      throw Error('Unverified managed Codex selection');
+  }
   const route = routeValueForStage(routing, contract);
   if (!route) {
     return {
@@ -2019,7 +2027,7 @@ function buildAdapterCommand(policy, promptPath) {
   return { command: policy.command, args: policy.args || [] };
 }
 
-function commandExists(command, { cwd, env }) {
+function commandExists(command, { cwd, env = process.env } = {}) {
   if (process.platform === 'win32') {
     return spawnSync('where', [command], { cwd, env, stdio: 'ignore' }).status === 0;
   }
@@ -2222,6 +2230,7 @@ function forbiddenFromProviderEvents(parsed, neverWithoutHuman = [], deniedTools
 function runAdapter(policy, options = {}) {
   const planned = buildAdapterCommand(policy, options.promptPath);
   const baseEntry = {
+    ...(policy.grant_sha256?{grant_sha256:policy.grant_sha256}:{}),
     stage: options.stage || 'agent_action_required',
     provider: policy.provider,
     policy_id: policy.id || null,
@@ -2242,6 +2251,12 @@ function runAdapter(policy, options = {}) {
     return { status: 'dry_run', entry: { ...baseEntry, stop_reason: 'dry_run' }, planned };
   }
 
+  if (policy.grant_sha256) {
+    const root = options.cwd || process.cwd();
+    const managed = require('./managed-codex.cjs');
+    managed.verifyInvocation(root, policy);
+    managed.preflight(root, policy.grant_sha256, policy.role, policy.model, policy.effort, options.env);
+  }
   if (policy.provider !== 'fake' && !commandExists(planned.command, options)) {
     return {
       status: 'adapter_unavailable',
@@ -2363,6 +2378,10 @@ function runAdapter(policy, options = {}) {
     };
   }
 
+  if(policy.grant_sha256){
+    try { require('./managed-codex.cjs').identity(stdout.trim().split(/\r?\n/).map(JSON.parse),policy.requested_model); }
+    catch {return {status:'adapter_failed',entry:{...baseEntry,...providerMetadata,exit_code:0,stop_reason:'model_identity_unverified'}};}
+  }
   writeFileSync(policy.output_path, parsed.final_text || stdout, 'utf8');
   return {
     status: 'gate_rerun_required',
@@ -2536,6 +2555,11 @@ function runLoopBody(options) {
 
   const runId = contract.run_id || modelConfirmationRunId(slug, contractPath);
   contract.run_id = runId;
+  const projectRouting=join(contract.repository_root||process.cwd(),'.specflow','adapter-routing.yml');
+  if(!options.stageEvidence && existsSync(projectRouting) && loadDataFile(projectRouting)?.routing_profile?.grant_sha256 &&
+     (options.adapterPolicy || options.noAdapterRouting ||
+      (options.adapterRouting && resolve(options.adapterRouting)!==resolve(projectRouting))))
+    throw Error('Managed catalogue requires the approved project routing');
   const routed = (!options.adapterPolicy && !options.stageEvidence)
     ? resolveAdapterRouting({ ...options, slug }, contract)
     : null;

@@ -10,6 +10,41 @@ each stage of a larger initiative. The default pattern is:
 
 Models do work. Models do not approve their own work.
 
+## Managed Codex catalogue
+
+Use this opt-in path from an installed project's root. The kit supplies the role permissions, efforts, routes and independent reviewer. The operator chooses an exact model for each role. A provider release, catalogue entry or quota observation alone grants no permission or task qualification.
+
+1. Run `specflow models list` in the intended signed-in Codex environment. It reads account metadata, the reported rate windows and the visible model list without submitting a turn. Keep the output private. It includes a pseudonymous account hash. An unavailable account or credit check prevents launch even if discovery returned models.
+2. Review the shipped template and account limits. Enforce subscription-only billing with paid overages disabled at the account. Configure a protected grant outside the repository. Pin its absolute file path in `SPECFLOW_CODEX_GRANT` and SHA-256 in `SPECFLOW_CODEX_GRANT_SHA256` through trusted operator configuration. The project must never supply its own approval or digest.
+3. Run `specflow models check` to check availability against current provider data. Run `specflow models apply` to render the approved roles locally. Apply performs no network or model operation. Replacing an existing profile requires deliberate `--replace-routing` after inspecting differences and saving the previous profile and install state. A normal refresh preserves a managed selection or stops on drift.
+4. Rebind the selected record with `specflow review bind RECORD.json`, rerun applicable gates and use the fresh native review workflow. Explicit Duo retains its cross-family requirement. Keep model confirmation, scoped listener approval, provenance and release decisions separate.
+5. On rollback, restore the previous matching profile, install state and operator authorization. Check Doctor and rerun affected gates. Keep prior review history and never reuse an old receipt to authorize changed inputs.
+
+Illustrative grant with approval disabled and an expired timestamp. Use the actual project real path, account and template digests returned by discovery. Expiry is Unix milliseconds. The reserve is the minimum percentage to leave in each quota window. Example model names are conditional on exact availability and supported effort.
+
+```json
+{
+  "project": "/absolute/project",
+  "provider": "codex-exec",
+  "billing": "subscription_cli",
+  "paidOverages": false,
+  "authorized": false,
+  "expiresAt": 0,
+  "reservePercent": 10,
+  "accountHash": "<account SHA-256>",
+  "templateSha256": "<shipped template SHA-256>",
+  "roles": {
+    "planner": {"model": "gpt-6.3-astra", "effort": "xhigh"},
+    "implementer": {"model": "gpt-6.2-sol", "effort": "medium"},
+    "verifier": {"model": "gpt-6.3-astra", "effort": "high"}
+  }
+}
+```
+
+The Codex CLI must support the app-server account, rate-limit and model-list methods. Before each managed invocation the runner rechecks account identity, the reported windows, reserves, credit status, the selected ID and effort. Missing evidence, API configuration, available paid credits and unsupported choices stop execution. This is a point-in-time admission check. It cannot reserve shared provider quota or turn off account overages. Those controls belong to the account operator and shared allocator.
+
+The requested model never substitutes for missing service identity. Missing or conflicting native model telemetry cannot supply a successful managed execution or accepted review. The episode stays unverified even when the CLI produced text. No automatic fallback, promotion, remote delegation or change to a project's custom reviewer is implied.
+
 ## Quick Start
 
 Select the active agent runtime during initial install or any later refresh:
@@ -400,6 +435,17 @@ Role coverage and route integrity are validated against the actual loop stages
 before a managed provider is invoked. Mechanical gates need no model route. The
 critic policy exists independently of an implementation review rail; #54 adds the
 actual `5_review` rail. No dead `feature-build.review` route is shipped.
+
+### Unified weekly Pro allowance
+
+Some ChatGPT Pro accounts return a single shared weekly allowance. Accept
+that shape only when both the account and limit identify Pro, the limit ID
+is `codex`, the primary window is 10,080 minutes, the secondary is explicitly
+null, and the credit balance is confirmed zero. A missing field or a lone
+five-hour limit is insufficient. When two windows are present both must
+pass. Never split the same account quota between hosts or infer a new
+allowance from a model change. Reaching the configured reserve blocks new
+calls even if the account still has included capacity.
 
 ### Opt-in Codex stage qualification
 

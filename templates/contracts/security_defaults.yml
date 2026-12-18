@@ -38,7 +38,7 @@ rules:
           - pattern: /xoxb-[0-9]{10,}-[a-zA-Z0-9]{20,}/
             message: "Slack bot token hardcoded"
         example_violation: |
-          const API_KEY = "sk_live_abc123def456ghi789"
+          const api_key = "example-hardcoded-secret"
         example_compliant: |
           const API_KEY = process.env.STRIPE_SECRET_KEY
 

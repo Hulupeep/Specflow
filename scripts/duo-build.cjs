@@ -149,7 +149,10 @@ function startLocked(root, target, builder, context, hostSession, assignment) {
   const goal = `# Shared ${assignment?'fresh-native':'duo-build'} goal\n\nSource: ${context.goal}\n\n${read(safe(root, context.goal))}\n\n## Bounded run objective\n${context.objective}\n\n## Finish condition\n${context.finish}\n\nAcceptance source: ${context.task}\nReferences: ${(context.references || []).join(', ')}\n\nSource documents remain authoritative. Neither agent may weaken acceptance.\n`;
   const state = { version: 1, id, root, target, builder, context, pinned, goalHash: hash(goal), history: [], outcome: 'blocked', blocker: 'No batch reviewed', next: 'Build a coherent batch and collect raw evidence' };
   if(assignment){state.reviewAssignment=assignment;state.reviewMethod='fresh-native';}
-  state.reviewControl = continuation.create(context.reviewPolicy);
+  if(assignment?.grant_sha256 && context.reviewPolicy?.usageMode && context.reviewPolicy.usageMode!=='subscription')
+    throw Error('Managed Codex review requires subscription usage');
+  state.reviewControl = continuation.create(assignment?.grant_sha256
+    ? {...context.reviewPolicy,usageMode:'subscription'} : context.reviewPolicy);
   state.typesafe = typesafe.config({}, context.typesafe || {});
   if (state.typesafe.envFile) state.typesafe.envFile = path.resolve(root, state.typesafe.envFile);
   progress.upgrade(state); actions.upgrade(state); progress.addIndex(state, index); inheritScopedFindings(root, state); progress.claim(state, builder);
@@ -226,6 +229,49 @@ schema.properties.diagnostics = records({ observation: { type: 'string' }, evide
 
 function specificationRecord(root, context) {
   return context.specification?.record ? json(safe(root, context.specification.record)) : null;
+}
+function selectedPreparationCriteria(candidate, context) {
+  const selected = context.workKind === 'preparation'
+    ? context.preparationCriteria : Object.keys(candidate.criteria);
+  if (!Array.isArray(selected) || !selected.length ||
+      new Set(selected).size !== selected.length ||
+      selected.some(id => typeof id !== 'string' || !Object.hasOwn(candidate.criteria, id)))
+    throw Error('Scoped preparation requires a unique explicit indexed preparationCriteria set');
+  return selected;
+}
+function scopedReadinessComplete(candidate, context) {
+  const selected = selectedPreparationCriteria(candidate, context);
+  return candidate.indexComplete &&
+    selected.every(id => candidate.criteria[id].status === 'verified') &&
+    !progress.openFindings(candidate).length &&
+    !actions.pending(candidate).some(instruction => !Object.hasOwn(candidate.criteria, instruction.criterion) || selected.includes(instruction.criterion));
+}
+function validateScopedFindingResolutions(openFindings, resolutions, evidence, inspected, genericResolutions = []) {
+  const ids = openFindings.map(finding => finding.id);
+  if (!Array.isArray(resolutions) || resolutions.length !== ids.length ||
+      new Set(resolutions.map(row => row.id)).size !== ids.length ||
+      resolutions.some(row => !ids.includes(row.id)))
+    throw Error('Scoped peer must disposition every retained open finding exactly once');
+  for (const row of resolutions) {
+    if (!['open', 'resolved'].includes(row.status) || !row.reason?.trim() || !Array.isArray(row.evidence))
+      throw Error(`Invalid scoped finding disposition: ${row.id}`);
+    if (row.status === 'resolved' && !row.evidence.length)
+      throw Error(`Scoped finding closure needs current submitted evidence: ${row.id}`);
+    if (row.evidence.some(file => !evidence.includes(file) || !inspected.includes(`tree/${file}`)))
+      throw Error(`Scoped finding disposition cites unread or unsubmitted evidence: ${row.id}`);
+  }
+  for (const row of resolutions) {
+    const generic = genericResolutions.find(item => item.id === row.id);
+    if (generic && ((row.status === 'open') !== (generic.status === 'open')))
+      throw Error(`Inconsistent scoped and generic finding dispositions: ${row.id}`);
+  }
+  return resolutions;
+}
+function validateNonblockingEvidence(item, findings, evidence, inspected) {
+  if (findings.some(f => f.id === item.id) || !Array.isArray(item.evidence) || !item.evidence.length ||
+      new Set(item.evidence).size !== item.evidence.length ||
+      item.evidence.some(file => !evidence.includes(file) || !inspected.includes(`tree/${file}`)))
+    throw Error('Nonblocking classification requires a distinct ID and unique, inspected submitted evidence');
 }
 function requireSpecification(root, context, operation) {
   const kind = context.workKind || 'implementation';
@@ -373,6 +419,32 @@ function citationRepair(result, request, access) {
     const issue = row.evidence.length ? `cites ${bad.join(', ')}, not a read batch.evidence path` : 'closed without a batch.evidence citation';
     row.status = 'open'; row.evidence = row.evidence.filter(evidenceOk); note(row, issue);
     repairs.push({ kind: 'resolution', id: row.id, repair: 'downgraded', from: 'closed', to: 'open', issue });
+  }
+  // Scoped dispositions (tabstax specification_resolutions) follow the same rule and
+  // stay consistent with the generic resolutions they mirror.
+  const scoped = Array.isArray(result.specification_resolutions) ? result.specification_resolutions : [];
+  for (const row of scoped) {
+    if (!row) continue;
+    fixEvidence(row, 'specification_resolution', row.id);
+    const bad = row.evidence.filter(p => !evidenceOk(p));
+    row.evidence = row.evidence.filter(evidenceOk);
+    if (row.status === 'resolved' && !row.evidence.length) {
+      const issue = bad.length ? `cites ${bad.join(', ')}, not a read batch.evidence path` : 'resolved without a batch.evidence citation';
+      row.status = 'open'; note(row, issue);
+      repairs.push({ kind: 'specification_resolution', id: row.id, repair: 'downgraded', from: 'resolved', to: 'open', issue });
+    } else if (bad.length) repairs.push({ kind: 'specification_resolution', id: row.id, repair: 'dropped', issue: `cites ${bad.join(', ')}, not a read batch.evidence path` });
+  }
+  for (const row of scoped) {
+    const generic = (result.resolutions || []).find(r => r?.id === row.id);
+    if (!generic) continue;
+    // Only a helper downgrade is mirrored; a peer's own contradiction stays a protocol error.
+    if (row.status === 'open' && generic.status === 'closed' && repairs.some(r => r.kind === 'specification_resolution' && r.id === row.id && r.repair === 'downgraded')) {
+      generic.status = 'open'; note(generic, 'its scoped disposition was downgraded');
+      repairs.push({ kind: 'resolution', id: generic.id, repair: 'downgraded', from: 'closed', to: 'open', issue: 'its scoped disposition was downgraded' });
+    } else if (row.status === 'resolved' && generic.status === 'open' && repairs.some(r => r.kind === 'resolution' && r.id === row.id && r.repair === 'downgraded')) {
+      row.status = 'open'; note(row, 'its generic resolution was downgraded');
+      repairs.push({ kind: 'specification_resolution', id: row.id, repair: 'downgraded', from: 'resolved', to: 'open', issue: 'its generic resolution was downgraded' });
+    }
   }
   return repairs;
 }
@@ -560,7 +632,9 @@ function validateReviewCoverage(result, request, access) {
   if (!missing.length) return;
   const progressed = (result.assessments || []).some(a => a.status === 'verified') || (result.resolutions || []).some(r => r.status === 'closed');
   if (progressed || result.outcome === 'accepted') return; // acceptance is enforced by validateReview; real progress stands
-  throw Error(`Peer stopped before completing the review: it read ${request.requiredReads.length - missing.length} of ${request.requiredReads.length} required artifacts (unread: ${missing.slice(0, 6).join(', ')}${missing.length > 6 ? `, and ${missing.length - 6} more` : ''}) and verified or closed nothing. An unfinished review is a protocol failure, not a verdict`);
+  const artifacts = request.requiredReads.filter(file => file !== 'request.json');
+  const missingArtifacts = missing.filter(file => file !== 'request.json');
+  throw Error(`Peer stopped before completing the review: it read ${artifacts.length - missingArtifacts.length} of ${artifacts.length} required artifacts (unread: ${missing.slice(0, 6).join(', ')}${missing.length > 6 ? `, and ${missing.length - 6} more` : ''}) and verified or closed nothing. An unfinished review is a protocol failure, not a verdict`);
 }
 function validateReview(result, request) {
   if (!result || !['accepted', 'changes_required', 'blocked'].includes(result.outcome) || !result.summary?.trim() || !Array.isArray(result.findings) || !Array.isArray(result.unrelated) || !Array.isArray(result.inspected)) throw Error('Malformed peer outcome');
@@ -713,11 +787,99 @@ function indexGoal(root, id, session, definitions) {
     save(dir, state); return state;
   });
 }
+// Explicit repair of a migrated legacy preparation run; never edits its runtime.
+function repairPreparationScope(root, id, session, input) {
+  return runtime.lock(root, () => locked(root, id, ({dir, state}) => {
+    progress.own(state, session); validatePins(root, dir, state);
+    if (input?.ownerAuthorized !== true || typeof input.reason !== 'string' || !input.reason.trim())
+      throw Error('Repair requires explicit owner authorization and a reason');
+    if (state.runtimeCeased || state.goalStatus === 'complete' || state.context.workKind !== 'preparation' ||
+        !state.runtime?.directory?.startsWith('runtime-migrations/') || !state.reviewControl)
+      throw Error('Repair requires an active migrated preparation run');
+    validateRecovery(root, input.evidence);
+    const selection = selectedPreparationCriteria(state, {...state.context, preparationCriteria: input.preparationCriteria});
+    const requestHash = hash(JSON.stringify({selection, reason: input.reason, evidence: input.evidence}));
+    const repair = (state.events || []).find(e => e.type === 'preparation-scope-repair');
+    if (state.context.preparationCriteria !== undefined) {
+      if (!repair || repair.requestHash !== requestHash || JSON.stringify(state.context.preparationCriteria) !== JSON.stringify(selection))
+        throw Error('An existing preparation selection cannot be replaced');
+      return {status:'already_committed', archive:repair.archive, archiveSha256:repair.archiveSha256};
+    }
+    const record = specificationRecord(root, state.context), tier = state.context.specification?.targetTier;
+    if (!record || !tier) throw Error('Repair requires a scoped specification journal');
+    const lock = scopedReviews.statePath(root, record.issue.number) + '.lock';
+    safe(root, path.relative(root, lock)); fs.mkdirSync(path.dirname(lock), {recursive:true});
+    try { fs.mkdirSync(lock); } catch { throw Error('Specification operation is active; repair refused'); }
+    try {
+      const journal = scopedReviews.load(root, record.issue.number);
+      if ((journal.reviews?.[tier] || []).some(r => r.status === 'pending')) throw Error('Pending scoped review cannot be repaired');
+      const before = fs.readFileSync(path.join(dir, 'run.json'));
+      const archiveDir = path.join(dir, 'preparation-scope-repairs');
+      safe(root, path.relative(root, archiveDir)); fs.mkdirSync(archiveDir, {recursive:true});
+      const archive = path.join(archiveDir, requestHash + '.before.json');
+      try { fs.writeFileSync(archive, before, {flag:'wx', mode:0o600}); }
+      catch (error) {
+        if (error.code !== 'EEXIST' || !fs.readFileSync(archive).equals(before)) throw error;
+      }
+      const archiveSha256 = hash(before), archiveRef = path.relative(root, archive);
+      state.context.preparationCriteria = [...selection];
+      state.events.push({type:'preparation-scope-repair', at:new Date().toISOString(), reason:input.reason,
+        evidence:input.evidence, selection:[...selection], requestHash, archive:archiveRef, archiveSha256});
+      const temp = path.join(dir, `scope-repair-${crypto.randomUUID()}.tmp`);
+      try { fs.writeFileSync(temp, JSON.stringify(state, null, 2) + '\n', {flag:'wx', mode:0o600}); fs.renameSync(temp, path.join(dir,'run.json')); }
+      catch (error) { try { fs.unlinkSync(temp); } catch {} throw error; }
+      let renderingWarning;
+      try { save(dir, state); } catch { renderingWarning = 'Committed; regenerate derived audit and continuation using the selected runtime'; }
+      return {status:'committed', archive:archiveRef, archiveSha256, ...(renderingWarning ? {renderingWarning} : {})};
+    } finally { fs.rmdirSync(lock); }
+  }));
+}
+// Execute an explicitly repaired preparation run with its selected immutable runtime.
+// The parent records provenance only after a successful, validated scoped review.
+function reviewRepairedScope(root, id, session, batchPath) {
+  guard(); safe(root, batchPath);
+  const before = locked(root, id, ({dir, state}) => {
+    progress.own(state, session); validatePins(root, dir, state);
+    if (!state.events?.some(e => e.type === 'preparation-scope-repair') ||
+        !state.runtime?.directory?.startsWith('runtime-migrations/') || state.runtimeCeased)
+      throw Error('Selected-runtime review requires an active repaired preparation run');
+    selectedPreparationCriteria(state, state.context);
+    const entrypoint = `${STATE}/${id}/${state.runtime.directory}/scripts/duo-build.cjs`;
+    safe(root, entrypoint);
+    return {historyLength:state.history.length, runtimeIdentity:state.runtime.identity, entrypoint};
+  });
+  const child = spawnSync(process.execPath, [safe(root,before.entrypoint), 'review', id, '--session', session, '--batch', batchPath],
+    {cwd:root, encoding:'utf8', timeout:620000, maxBuffer:32*1024*1024});
+  if (child.error || child.status !== 0) throw Error('Selected-runtime review did not complete successfully; inspect its retained round');
+  return locked(root, id, ({dir, state}) => {
+    progress.own(state, session); validatePins(root, dir, state);
+    if (state.runtime.identity !== before.runtimeIdentity || state.history.length !== before.historyLength + 1)
+      throw Error('Runtime or review history changed while recording execution provenance');
+    const roundNumber = String(state.history.length).padStart(3,'0');
+    const roundDir = path.join(dir, `round-${roundNumber}`), round = json(path.join(roundDir,'review.json'));
+    if (round.stage !== 'validated' || round.outcome !== 'accepted' || !round.scopedReservation?.id ||
+        round.scopedReview?.id !== round.scopedReservation.id || round.scopedReview?.identity?.mode !== 'live')
+      throw Error('Selected-runtime review did not yield a validated live scoped receipt');
+    const stdout = fs.readFileSync(path.join(roundDir,'stdout.txt'));
+    const responseFile = path.join(roundDir,'response.json');
+    const receipt = {runId:id, runtimeIdentity:before.runtimeIdentity, entrypoint:before.entrypoint,
+      reservationId:round.scopedReservation.id, stdoutSha256:hash(stdout),
+      ...(fs.existsSync(responseFile) ? {responseSha256:hash(fs.readFileSync(responseFile))} : {})};
+    const destination = path.join(roundDir,'runtime-execution.json');
+    const temp = path.join(roundDir, `runtime-execution-${crypto.randomUUID()}.tmp`);
+    try {
+      if (fs.existsSync(destination)) throw Error('Runtime execution receipt already exists');
+      fs.writeFileSync(temp, JSON.stringify(receipt,null,2)+'\n', {flag:'wx',mode:0o600});
+      fs.linkSync(temp,destination); fs.unlinkSync(temp);
+    } catch (error) {try {fs.unlinkSync(temp);} catch {} throw error;}
+    return {status:'recorded', receipt:path.relative(root,destination), round:state.history.length};
+  });
+}
 function finish(root, id, session) {
   return locked(root, id, ({dir, state}) => {
     progress.own(state, session); validatePins(root, dir, state); refresh(root, state);
     requireSpecification(root, state.context, 'finish');
-    try { progress.finish(state); state.blocker = null; state.next = 'Scoped goal complete; retain evidence and honour any subsequent release action'; }
+    try { progress.finish(state, state.context.workKind === 'preparation' ? state.context.preparationCriteria : undefined); state.blocker = null; state.next = 'Scoped goal complete; retain evidence and honour any subsequent release action'; }
     finally { if (state.goalStatus === 'complete') state.routingTerminal = routingShadow.terminal(state.routingShadow, state.id, 'completed', state.history.flatMap(r => r.capturePath ? [r.capturePath] : [])); save(dir, state); }
     return state;
   });
@@ -829,7 +991,18 @@ function eligibility(root, id, session, batch) {
   }
   return {eligible:!blockers.length,blockers,responseWarnings,protocolFailures:state.peerFailures || 0,repairAttempts:state.repairCycle?.attempts || 0};
 }
+function scopedReservationInput(state, source, snapshot, batch, evidenceHashes) {
+  return {
+    criteria: Object.keys(state.criteria), ownerRun: state.id,
+    evidenceFingerprint: hash(JSON.stringify({snapshot, criteria:[...batch.criteria].sort(), evidence:evidenceHashes})),
+    executionEvidence: Object.entries(evidenceHashes).map(([path,sha256]) => ({path,sha256})),
+    sourceFingerprint: source, snapshotFingerprint: snapshot,
+    batchCriteria: batch.criteria, escalationResponse: batch.escalation_response,
+  };
+}
 function reviewLocked(root, dir, state, batch, invoke) {
+  if (state.context.preparationCriteria !== undefined || (state.context.workKind === 'preparation' && state.runtime?.directory?.startsWith('runtime-migrations/')))
+    selectedPreparationCriteria(state, state.context);
   const round = path.join(dir, `round-${String(state.history.length + 1).padStart(3, '0')}`);
   let record = { batch: batch.id, at: new Date().toISOString(), outcome: 'blocked', stage: 'preflight', capturePath: state.lastCapture?.path || null, summary: 'Review interrupted or in progress; inspect round artifacts' };
   const recordIndex = state.history.length;
@@ -932,6 +1105,18 @@ function reviewLocked(root, dir, state, batch, invoke) {
       nonblockingEvidence.items.enum = batch.evidence;
       const journal = scopedReviews.load(root, scopedRecord.issue.number);
       request.specification_review.prior_findings = journal.reviews[state.context.specification.targetTier]?.at(-1)?.findings || [];
+      // Consumers with an explicit preparation index use scoped finding dispositions.
+      if (state.context.preparationCriteria !== undefined) {
+        const selected = state.context.preparationCriteria;
+        if (!Array.isArray(selected) || !selected.length || new Set(selected).size !== selected.length ||
+            selected.some(id => !Object.hasOwn(state.criteria, id))) throw Error('Invalid indexed preparationCriteria');
+        request.specification_review.open_findings = request.specification_review.prior_findings.filter(f => f.status === 'open');
+        reviewSchema.required.push('specification_resolutions');
+        reviewSchema.properties.specification_resolutions = records({
+          id: {type: 'string'}, status: {type: 'string', enum: ['open', 'resolved']},
+          evidence: textList, reason: {type: 'string'}
+        });
+      }
       request.specification_review.gates = (scopedRecord.profile?.gates || []).map(definition => {
         const gate = journal.gates?.[definition.id];
         if (!gate || gate.scope !== tierPolicy.inputHash(scopedRecord) || !batch.evidence.includes(gate.evidence.path)) throw Error(`Missing current submitted gate evidence: ${definition.id}`);
@@ -939,7 +1124,7 @@ function reviewLocked(root, dir, state, batch, invoke) {
         return {...gate,evidence:[gate.evidence]};
       });
     }
-    for (const field of ['assessments', 'resolutions', 'typesafe_dispositions']) if (reviewSchema.properties[field]) reviewSchema.properties[field].items.properties.evidence.items.enum = batch.evidence;
+    for (const field of ['assessments', 'resolutions', 'typesafe_dispositions', 'specification_resolutions']) if (reviewSchema.properties[field]) reviewSchema.properties[field].items.properties.evidence.items.enum = batch.evidence;
     reviewSchema.properties.diagnostics.items.properties.evidence.items.enum = [...new Set([...batch.evidence, 'diff.patch', 'index.patch', 'commits.txt', 'manifest.json'])];
     write(path.join(round, 'schema.json'), reviewSchema);
     request.review_method=assignment?'fresh-native':'duo';request.review_purpose='preparation';
@@ -951,12 +1136,14 @@ function reviewLocked(root, dir, state, batch, invoke) {
     const githubExample = github ? `Permitted GitHub starting command: gh repo view ${github.repository} --json nameWithOwner,defaultBranchRef\nUse gh issue view NUMBER --repo ${github.repository} --json title,body and gh pr view NUMBER --repo ${github.repository} --json state,headRefOid,baseRefName,statusCheckRollup for relevant issues/PRs. Each is a separate Bash call; no shell suffix. Do not pass --repo to auth status or repo view.\n` : '';
     const scopePrompt = request.specification_review ? '\nReview only the specification_review tier/scope and relevant shared decisions. Preserve every specification_review.prior_findings obligation: invalid deferrals require a material native finding or a valid evidenced future-only disposition, never omission. Do not demand detail for unrelated future slices. For every blocking findings ID return exactly one specification_findings row with severity and origin. Repair-induced attribution requires repair_evidence pointing to a successfully inspected submitted evidence path proving the previous fix; otherwise report unknown. Over half of new material findings induced by repairs escalates. Return specification_nonblocking for P2 warnings and proposed deferrals. specification_nonblocking evidence must use exact paths from batch.evidence, each independently opened under tree/; source files can support the basis in prose but cannot replace submitted raw evidence. Deferral requires inspected evidence, future-only impact, nonimpact rationale, owner issue and reconsideration trigger; unknown/current material impact blocks. Do not weaken acceptance or hide a blocker as a deferral. This is separate from Duo product repair limits. Promotion is a subsequent builder action, not a preparation acceptance criterion or peer next_step. When every indexed preparation criterion and gate is verified and no findings or instructions remain open, return direction.assessment complete and an empty next_steps array; the builder runs finish and then specification promote.\n' : '';
     const roleNotice=assignment?'Fresh-native SAME-HOST role review, NOT Duo verification. The kernel keeps all existing acceptance, native content receipt, scope and gate checks.\n':'';
-    const fullPrompt = roleNotice + readingPlan(round, requiredReads, transportBuilder, readPlan) + checklist + githubExample + prompt + direction.prompt + actions.prompt + scopePrompt;
+    const fullPrompt = roleNotice + readingPlan(round, requiredReads, transportBuilder, readPlan) + checklist + githubExample + prompt + direction.prompt + actions.prompt + scopePrompt +
+      (request.specification_review?.open_findings ? '\nDisposition every specification_review.open_findings ID once in specification_resolutions. Keep it open unless independently read submitted evidence proves closure.\n' : '');
     write(path.join(round, 'prompt.txt'), fullPrompt);
     if (fingerprint(root, extras) !== before) throw Error('Source changed while snapshot was captured');
     const requestedModel=assignment?.reviewer_model || state.context.specification?.reviewerModel || null;
     if(state.context.specification?.targetTier && transportBuilder==='claude-code' && invoke===command && !requestedModel) throw Error('Scoped Codex review requires specification.reviewerModel: select the already approved model explicitly so CLI identity is auditable; no review allowance was consumed');
     const spec = invocation(transportBuilder, round, github, requestedModel);
+    if(assignment?.grant_sha256)require('./managed-codex.cjs').reviewArgs(spec.args,assignment);
     if(spec.exe==='codex')write(path.join(round,'schema.json'),providerSchema(reviewSchema,'codex'));
     if(assignment && spec.exe==='claude' && requestedModel)spec.args.push('--model',requestedModel);
     if (spec.env.XDG_CACHE_HOME) fs.mkdirSync(path.join(spec.env.XDG_CACHE_HOME, 'gh'), { recursive: true });
@@ -966,7 +1153,7 @@ function reviewLocked(root, dir, state, batch, invoke) {
     const beforeCallControl = state.reviewControl && structuredClone(state.reviewControl);
     try {
       if (state.reviewControl) continuation.beforeCall(state.reviewControl,refs=>validateRecovery(root,refs));
-      if (state.context.specification?.targetTier) record.scopedReservation = scopedReviews.begin(root, specificationRecord(root, state.context), state.context.specification.targetTier, state.builder, {criteria:Object.keys(state.criteria),ownerRun:state.id,reviewAssignment:assignment,evidenceFingerprint:hash(JSON.stringify({snapshot:before,criteria:[...batch.criteria].sort(),evidence:evidenceHashes}))});
+      if (state.context.specification?.targetTier) record.scopedReservation = scopedReviews.begin(root, specificationRecord(root, state.context), state.context.specification.targetTier, state.builder, {...scopedReservationInput(state, source, before, batch, evidenceHashes), indexedReview:!!request.specification_review.open_findings, reviewAssignment:assignment});
     } catch (error) { if (beforeCallControl) state.reviewControl=beforeCallControl; throw error; }
     // The reservation is a trusted control write after the frozen peer snapshot.
     // Check every other source field, then fence edits made during the peer call
@@ -1030,12 +1217,14 @@ function reviewLocked(root, dir, state, batch, invoke) {
     const delta = progress.applyReview(candidate, batch, result, evidenceHashes, source, Object.fromEntries([...Object.entries(entries).map(([file, meta]) => [`tree/${file}`, meta.sha256]), ...['diff.patch', 'index.patch', 'commits.txt', 'manifest.json'].map(file => [file, hash(fs.readFileSync(path.join(round, file)))]) ]));
     delta.instructions_satisfied = actions.apply(candidate,result,request,source,recordIndex+1);
     if (delta.instructions_satisfied && !candidate.reviewControl) candidate.stagnantRounds = 0;
-    direction.validate(result.direction, candidate, result.outcome);
+    const preparationComplete = state.context.workKind === 'preparation' && state.context.preparationCriteria !== undefined
+      ? scopedReadinessComplete(candidate, state.context) : undefined;
+    direction.validate(result.direction, candidate, result.outcome, preparationComplete);
     if (record.scopedReservation) {
       const rows = result.specification_findings;
       if (!Array.isArray(rows) || rows.length !== result.findings.length || new Set(rows.map(r => r.id)).size !== rows.length || rows.some(r => !result.findings.some(f => f.id === r.id))) throw Error('Scoped classification must cover exactly the peer blocking findings');
       const ref = file => ({ path: file, sha256: hash(fs.readFileSync(safe(root, file))) });
-      const identityModel = events.find(e => e.type === 'system' && e.model)?.model || events.find(e => e.message?.model)?.message.model || events.find(e => e.model)?.model;
+      const identityModel = assignment?.grant_sha256 ? require('./managed-codex.cjs').identity(events,requestedModel) : events.find(e => e.type === 'system' && e.model)?.model || events.find(e => e.message?.model)?.message.model || events.find(e => e.model)?.model;
       const model = identityModel || requestedModel || (invoke === command ? 'unknown' : 'simulated-provider');
       const family = /^claude/.test(model) ? 'claude' : /^(gpt|o[134]|codex)/.test(model) ? 'gpt' : invoke === command ? 'unknown' : transportBuilder === 'codex' ? 'claude' : 'gpt';
       if (family === 'unknown') throw Error('Required reviewer model identity unavailable in native metadata');
@@ -1046,16 +1235,21 @@ function reviewLocked(root, dir, state, batch, invoke) {
       });
       const prior = scopedReviews.load(root, record.scopedReservation.number).reviews[record.scopedReservation.tier].at(-2);
       for (const item of result.specification_nonblocking || []) {
-        if (findings.some(f=>f.id===item.id) || !item.evidence?.length || new Set(item.evidence).size!==item.evidence.length || item.evidence.some(f=>!batch.evidence.includes(f))) throw Error('Nonblocking classification requires a distinct ID and unique inspected submitted evidence');
+        validateNonblockingEvidence(item, findings, batch.evidence, result.inspected);
         findings.push({id:item.id,basis:item.basis,action:item.action,severity:item.kind==='P2'?'P2':'SERIOUS',status:item.kind==='P2'?'open':'deferred',impact:item.impact,origin:'original',evidence:item.evidence.map(ref),deferral:item.kind==='deferred'?{nonimpact:item.nonimpact,ownerIssue:item.owner_issue,trigger:item.trigger,evidence:item.evidence.map(ref)}:null});
       }
-      for (const closure of result.resolutions.filter(r => r.status === 'closed')) {
+      const indexedReview = !!request.specification_review.open_findings;
+      const closures = indexedReview
+        ? validateScopedFindingResolutions(request.specification_review.open_findings, result.specification_resolutions,
+            batch.evidence, result.inspected, result.resolutions).filter(row => row.status === 'resolved')
+        : result.resolutions.filter(row => row.status === 'closed');
+      for (const closure of closures) {
         const previous = prior?.findings?.find(f => f.id === closure.id);
         // An explicit same-round disposition must be classified once. In
         // particular, a valid re-deferral must not also become a resolved copy.
         if (previous && !findings.some(f => f.id === closure.id)) findings.push({ ...previous, status: 'resolved', evidence: closure.evidence.map(ref) });
       }
-      const readinessComplete = candidate.indexComplete && Object.values(candidate.criteria).every(c => c.status === 'verified') && !progress.openFindings(candidate).length && !actions.pending(candidate).length;
+      const readinessComplete = preparationComplete ?? (candidate.indexComplete && Object.values(candidate.criteria).every(c => c.status === 'verified') && !progress.openFindings(candidate).length && !actions.pending(candidate).length);
       const scoped = scopedReviews.complete(root, record.scopedReservation, { citationRepair: citationRepairs.filter(r => r.repair === 'downgraded'), nativeOutcome: result.outcome, readinessComplete, verifiedCriteria:Object.values(candidate.criteria).filter(c=>c.status==='verified').map(c=>c.id), findings, gates: request.specification_review.gates, evidence: [ref(path.relative(root, path.join(round, 'stdout.txt')))], reviewProof: assignment && invoke===command ? reviewAssignment.executed(record.scopedReservation,assignment,nativeCall,events,round,request) : null, identity: { method:assignment?'fresh-native':'duo',purpose:'preparation',provider: spec.exe, model, family, modelEvidence: identityModel ? 'native-metadata' : requestedModel ? 'explicit-cli-selection (provider did not report served model)' : 'simulated-provider', mode: invoke === command ? 'live' : 'simulated' } });
       record.scopedReview = scoped;
       if (scoped.status === 'complete' && !['passed','passed_with_warnings'].includes(scoped.outcome) && result.outcome === 'accepted' && readinessComplete) record.scopedValidationFailure=true;
@@ -1119,6 +1313,8 @@ function cli(args, root = process.cwd(), facade = 'duo') {
     if(target && /^[0-9]+-[a-f0-9]+$/.test(target)){const active=load(root,target).state; if((active.reviewMethod||'duo')!==facade)throw Error(`Run uses ${active.reviewMethod||'duo'}; use specflow ${active.reviewMethod==='fresh-native'?'review':'duo-build'} without changing its method`);}
     if (['resume','status','review','capture','finish','release','index','typesafe','eligibility','routing-begin','recover-review','extend-review-limits'].includes(action)) { if (action !== 'status' && load(root,target).state.runtimeCeased) throw Error('Run explicitly ceased; history is read-only and no successor is authorized'); const pinned=runtime.dispatch(root,target,__dirname);if(pinned){if(['recover-review','extend-review-limits'].includes(action)&&!fs.existsSync(path.join(pinned,'review-continuation.cjs')))throw Error('Pinned run uses the prior review policy. Its runtime and history remain unchanged; recovery requires an explicit reviewed migration, not an installation or journal reset.');return require(path.join(pinned,'duo-build.cjs')).cli(args,root,facade);} }
     const opt = name => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args[i + 1]; };
+    if (action === 'review-repaired-scope') { console.log(JSON.stringify(reviewRepairedScope(root,target,opt('session'),opt('batch')))); return 0; }
+    if (action === 'repair-preparation-scope') { console.log(JSON.stringify(repairPreparationScope(root,target,opt('session'),json(safe(root,opt('input')))))); return 0; }
     if (action === 'ci-digest') { console.log(JSON.stringify(createCiDigest(opt('repo'), opt('run'), opt('job')), null, 2)); return 0; }
     if (action === 'eligibility') { const result = eligibility(root,target,opt('session'),opt('batch') ? json(safe(root,opt('batch'))) : undefined); console.log(JSON.stringify(result)); return result.eligible ? 0 : 2; }
     if (action === 'check') { const selected=facade==='fresh-native'?(opt('builder')==='codex'?'claude-code':'codex'):opt('builder'); console.log(JSON.stringify(check(selected))); return 0; }
@@ -1145,7 +1341,7 @@ function cli(args, root = process.cwd(), facade = 'duo') {
     return ['review', 'resume'].includes(action) ? (state.outcome === 'accepted' ? 0 : state.outcome === 'changes_required' ? 1 : 2) : 0;
   } catch (e) { console.error(`Outcome advanced: blocked\nCurrent blocker: ${e.message}\nNext action: inspect eligibility and retained evidence; diagnose the concrete cause before retrying; preserve history and explicit owner ceilings`); return 2; }
 }
-module.exports = { validateReviewCoverage, citationRepair, instructionCitationRepair, ciLogDigest, verifyCiLogDigest, createCiDigest, validateAssessmentReasons, remoteCi, remoteBranch, readingPlan, planReads, requestText, readBudget, providerSchema, migrateReview, recordScopedInterruption, recoverReview, beginRouting, cease, eligibility, configureTypesafe, inspect, resume, release, indexGoal, finish, capture, status, start, review, check, invocation, validateReview, manifest, applicableInstructions, fingerprint, load, cli, schema };
+module.exports = { validateScopedFindingResolutions, scopedReadinessComplete, scopedReservationInput, validateNonblockingEvidence, repairPreparationScope, reviewRepairedScope, selectedPreparationCriteria, validateReviewCoverage, citationRepair, instructionCitationRepair, ciLogDigest, verifyCiLogDigest, createCiDigest, validateAssessmentReasons, remoteCi, remoteBranch, readingPlan, planReads, requestText, readBudget, providerSchema, migrateReview, recordScopedInterruption, recoverReview, beginRouting, cease, eligibility, configureTypesafe, inspect, resume, release, indexGoal, finish, capture, status, start, review, check, invocation, validateReview, manifest, applicableInstructions, fingerprint, load, cli, schema };
 if (require.main === module) {
   // #347: warn on stderr when this kit (or the kit that installed it) is behind origin/main.
   try { require('./kit-freshness.cjs').warn({ root: path.resolve(__dirname, '..') }); } catch { /* never block the helper */ }

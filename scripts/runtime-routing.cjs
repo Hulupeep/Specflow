@@ -199,7 +199,7 @@ function isKnownShippedProfile(activePath, sourceRoot, targetRoot, { exactOnly =
   return false;
 }
 
-function writeState(statePath, sourceRoot, runtime, template, templateHash, installedHash, managed) {
+function writeState(statePath, sourceRoot, runtime, template, templateHash, installedHash, managed, grant) {
   const state = {
     schema_version: STATE_SCHEMA_VERSION,
     specflow_version: packageVersion(sourceRoot),
@@ -209,6 +209,7 @@ function writeState(statePath, sourceRoot, runtime, template, templateHash, inst
       template_sha256: templateHash,
       installed_sha256: installedHash,
       managed,
+      ...(grant ? {grant_sha256:grant} : {}),
     },
   };
   atomicWrite(statePath, yaml.dump(state, { lineWidth: 120, noRefs: true }));
@@ -229,6 +230,19 @@ function installRuntimeRouting(options = {}) {
     interactive: options.interactive === undefined ? Boolean(process.stdin.isTTY && process.stdout.isTTY) : options.interactive,
   });
 
+  // The trusted template supplies all capabilities. Only the exact role models vary.
+  const selected=options.catalogue===true || !!priorRouting?.grant_sha256;
+  let rendered;
+  if(selected){
+    if(runtime!=='codex')throw Error('Managed catalogue requires Codex');
+    if(fs.existsSync(activePath) && !options.replaceRouting &&
+       (!priorRouting?.grant_sha256 || sha256(fs.readFileSync(activePath))!==priorRouting.installed_sha256))
+      throw Error('Preserve existing routing; explicit --replace-routing required');
+    const original=fs.readFileSync(path.join(sourceRoot,'templates/adapter-policies',RUNTIMES.codex));
+    rendered=require('./managed-codex.cjs').render(targetRoot,original);
+    if(priorRouting?.grant_sha256 && !options.replaceRouting && sha256(rendered)!==priorRouting.installed_sha256)
+      throw Error('Selection changed; explicit --replace-routing required');
+  }
   // Runtime validation precedes every routing mutation, including template refresh.
   copyShippedTemplates(sourceRoot, targetRoot);
   const template = RUNTIMES[runtime];
@@ -242,7 +256,7 @@ function installRuntimeRouting(options = {}) {
 
   let custom = false;
   let legacy = false;
-  if (activeExists && !replace) {
+  if (activeExists && !replace && !selected) {
     if (priorRouting) {
       custom = priorRouting.managed === false || activeHash !== priorRouting.installed_sha256
         || !isKnownShippedProfile(activePath, sourceRoot, targetRoot, { exactOnly: true });
@@ -263,14 +277,14 @@ function installRuntimeRouting(options = {}) {
   else if (activeExists && replace) status = 'refreshed';
   else if (activeExists && !replace) status = 'refreshed';
 
-  atomicWrite(activePath, templateBytes);
+  atomicWrite(activePath, rendered || templateBytes);
   const installedHash = sha256(fs.readFileSync(activePath));
-  const state = writeState(statePath, sourceRoot, runtime, template, templateHash, installedHash, true);
+  const state = writeState(statePath, sourceRoot, runtime, template, templateHash, installedHash, true, rendered && yaml.load(rendered.toString()).routing_profile.grant_sha256);
   return { status, runtime, routing_path: activePath, template_path: templatePath, state_path: statePath, state };
 }
 
 function verifyRuntimeRouting(options = {}) {
-  const sourceRoot = path.resolve(options.sourceRoot || path.join(__dirname, '..'));
+  let sourceRoot = path.resolve(options.sourceRoot || path.join(__dirname, '..'));
   const targetRoot = path.resolve(options.targetRoot || '.');
   const statePath = path.join(targetRoot, '.specflow', 'install-state.yml');
   const activePath = path.join(targetRoot, '.specflow', 'adapter-routing.yml');
@@ -280,6 +294,10 @@ function verifyRuntimeRouting(options = {}) {
     return routingRequired('missing_install_state', inferredRuntime, 'routing install state is missing or invalid');
   }
   const routing = state.routing;
+  // Installed and frozen helpers carry the package resources under scripts/.
+  // The external grant still pins the shipped template bytes.
+  if(routing.grant_sha256 && fs.existsSync(path.join(sourceRoot,'scripts/runtime-resources/package.json')))
+    sourceRoot=path.join(sourceRoot,'scripts/runtime-resources');
   if (!RUNTIMES[routing.runtime] || routing.template !== RUNTIMES[routing.runtime]) {
     return routingRequired('runtime_mismatch', routing.runtime, 'routing runtime/template mismatch');
   }
@@ -293,6 +311,9 @@ function verifyRuntimeRouting(options = {}) {
   if (routing.managed) {
     try {
       const active = readYaml(activePath);
+      if (active.routing_profile?.grant_sha256 !== routing.grant_sha256) {
+        return routingRequired('stale_routing',routing.runtime,'managed catalogue binding mismatch');
+      }
       if (!active.routing_profile || active.routing_profile.runtime !== routing.runtime) {
         return routingRequired('runtime_mismatch', routing.runtime, 'active routing runtime differs from install state');
       }
@@ -311,6 +332,13 @@ function verifyRuntimeRouting(options = {}) {
     || state.specflow_version !== packageVersion(sourceRoot)) {
     return routingRequired('outdated_install', routing.runtime, 'routing template or install state differs from the shipped Specflow version');
   }
+  if(routing.grant_sha256){
+    try{
+      const expected=require('./managed-codex.cjs').render(targetRoot,fs.readFileSync(shippedTemplate));
+      if(!routing.managed || routing.runtime!=='codex' || routing.grant_sha256!==process.env.SPECFLOW_CODEX_GRANT_SHA256 ||
+         sha256(expected)!==actualHash)throw Error('Managed catalogue profile changed');
+    }catch(error){return routingRequired('stale_routing',routing.runtime,error.message);}
+  }
   let selector = null;
   if (options.verifySkills) {
     selector = verifyInstalledSelectorSkills(sourceRoot, targetRoot, routing.runtime);
@@ -319,6 +347,7 @@ function verifyRuntimeRouting(options = {}) {
   return {
     ok: true,
     status: routing.managed ? 'ok' : 'custom_routing_preserved',
+    ...(routing.grant_sha256 ? { grant_sha256:routing.grant_sha256, catalogue_template:shippedTemplate } : {}),
     runtime: routing.runtime,
     selector_sha256: selector?.selector_sha256 || null,
     provider_invoked: false,
@@ -330,6 +359,7 @@ function parseArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--replace-routing') options.replaceRouting = true;
+    else if (argument === '--catalogue') options.catalogue = true;
     else if (argument === '--runtime') options.runtime = argv[++index];
     else if (argument === '--target') options.targetRoot = argv[++index];
     else if (argument === '--source') options.sourceRoot = argv[++index];
