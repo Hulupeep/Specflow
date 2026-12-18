@@ -1,0 +1,150 @@
+defaults:
+  confirm_models: true
+  reason: Confirm Antigravity Ultra model choices before consuming shared plan quota.
+routing_profile:
+  id: antigravity-ultra
+  runtime: antigravity
+  template: antigravity-routing.yml
+  normal_review:
+    method: fresh-native
+    policy: agy-reviewer
+policies:
+  agy-planner:
+    adapter_policy:
+      id: agy-planner
+      provider: agy-print
+      command: agy
+      role: planner
+      effort: xhigh
+      args:
+        - '--mode'
+        - plan
+        - '--sandbox'
+        - '--no-server'
+        - '--output-format'
+        - stream-json
+      model: gemini-4-neon-xhigh
+      requested_model: gemini-4-neon-xhigh
+      billing: subscription
+      cost: unknown
+      timeout_seconds: 1800
+      max_iterations: 1
+      allowed_tools:
+        - read_file
+      denied_tools:
+        - git push
+        - gh pr create
+        - gh pr merge
+        - --no-verify
+      transcript_path: .specflow/runs/<slug>/adapter/agy-planner.jsonl
+      output_path: .specflow/runs/<slug>/adapter/agy-planner.md
+      never_without_human:
+        - git push
+        - open PR
+        - merge
+        - production deploy
+        - '--no-verify'
+        - override contract
+  agy-reviewer:
+    adapter_policy:
+      id: agy-reviewer
+      provider: agy-print
+      command: agy
+      role: verifier
+      effort: high
+      args:
+        - '--mode'
+        - plan
+        - '--sandbox'
+        - '--no-server'
+        - '--output-format'
+        - stream-json
+      model: claude-sonnet-5-5-high
+      requested_model: claude-sonnet-5-5-high
+      billing: subscription
+      cost: unknown
+      timeout_seconds: 1800
+      max_iterations: 1
+      allowed_tools:
+        - read_file
+      denied_tools:
+        - git push
+        - gh pr create
+        - gh pr merge
+        - --no-verify
+      transcript_path: .specflow/runs/<slug>/adapter/agy-reviewer.jsonl
+      output_path: .specflow/runs/<slug>/adapter/agy-reviewer.md
+      never_without_human:
+        - git push
+        - open PR
+        - merge
+        - production deploy
+        - '--no-verify'
+        - override contract
+  agy-coder:
+    adapter_policy:
+      id: agy-coder
+      provider: agy-print
+      command: agy
+      role: implementer
+      effort: medium
+      args:
+        - '--sandbox'
+        - '--no-server'
+        - '--output-format'
+        - stream-json
+      model: gemini-4-neon-medium
+      requested_model: gemini-4-neon-medium
+      billing: subscription
+      cost: unknown
+      timeout_seconds: 1800
+      max_iterations: 1
+      allowed_tools:
+        - read_file
+        - edit_file
+        - write_file
+        - run_command
+      denied_tools:
+        - git push
+        - gh pr create
+        - gh pr merge
+        - --no-verify
+      transcript_path: .specflow/runs/<slug>/adapter/agy-coder.jsonl
+      output_path: .specflow/runs/<slug>/adapter/agy-coder.md
+      never_without_human:
+        - git push
+        - open PR
+        - merge
+        - production deploy
+        - '--no-verify'
+        - override contract
+routes:
+  spec-build:
+    discover:
+      policy: agy-planner
+      reason: high-reasoning product and requirements framing
+    draft:
+      policy: agy-planner
+      reason: high-reasoning PRD shaping
+    adversary:
+      policy: agy-reviewer
+      reason: fresh read-only independent review via Antigravity
+    tickets:
+      policy: agy-coder
+      reason: bounded ticket preparation
+  feature-build:
+    2_contract:
+      policy: agy-coder
+      reason: contract expansion from accepted ticket
+    3_e2e:
+      policy: agy-coder
+      reason: test authoring
+    4_oracle:
+      policy: agy-coder
+      reason: oracle and provenance wiring
+    5_impl:
+      policy: agy-coder
+      reason: implementation and local verification
+    5_review:
+      policy: agy-reviewer
+      reason: fresh read-only review via Antigravity; Gate C remains authoritative

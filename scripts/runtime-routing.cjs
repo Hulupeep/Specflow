@@ -8,6 +8,7 @@ const yaml = require('./vendor/js-yaml/js-yaml.cjs');
 const RUNTIMES = {
   codex: 'codex-gpt56-sol-routing.yml',
   'claude-code': 'claude-code-large-routing.yml',
+  antigravity: 'antigravity-routing.yml',
 };
 const STATE_SCHEMA_VERSION = 1;
 
@@ -31,7 +32,11 @@ function validateRoleRoutes(profile, sourceRoot, { requireComplete = true } = {}
   if (requireComplete) {
     const review = profile.routing_profile?.normal_review;
     if (review?.method !== 'fresh-native' || !profile.policies?.[review.policy]?.adapter_policy) throw Error('Missing fresh-native critic assignment');
-    const expected = profile.routing_profile.runtime === 'codex' ? 'codex-exec' : 'claude-print';
+    const expected = profile.routing_profile.runtime === 'codex'
+      ? 'codex-exec'
+      : profile.routing_profile.runtime === 'antigravity'
+        ? 'agy-print'
+        : 'claude-print';
     for (const entry of Object.values(profile.policies)) if (entry.adapter_policy?.provider !== expected) throw Error('Host profile requires another runtime provider');
   }
   return { ok: true };
@@ -68,9 +73,10 @@ function packageVersion(sourceRoot) {
 
 function runtimeError(value) {
   const detail = value ? `unknown runtime "${value}"` : 'runtime is required in non-interactive mode';
-  return new Error(`${detail}; use --runtime codex|claude-code or set SPECFLOW_RUNTIME\n` +
+  return new Error(`${detail}; use --runtime codex|claude-code|antigravity or set SPECFLOW_RUNTIME\n` +
     'npx @colmbyrne/specflow init . --runtime codex\n' +
-    'npx @colmbyrne/specflow init . --runtime claude-code');
+    'npx @colmbyrne/specflow init . --runtime claude-code\n' +
+    'npx @colmbyrne/specflow init . --runtime antigravity');
 }
 
 function detectRuntime(env = process.env) {

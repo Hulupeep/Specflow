@@ -34,7 +34,7 @@ function resolve(root,record,sourceRoot=path.resolve(__dirname,'..')) {
 function trusted(value){return issued.has(value);}
 function restore(root,value){validate(root,value);const copy=Object.freeze(structuredClone(value));issued.add(copy);return copy;}
 function validate(root,value) {
-  if(value?.version!==1||value.method!=='fresh-native'||value.purpose!=='preparation'||!['codex','claude-code'].includes(value.runtime))throw Error('Invalid pinned native review assignment');
+  if(value?.version!==1||value.method!=='fresh-native'||value.purpose!=='preparation'||!['codex','claude-code','antigravity'].includes(value.runtime))throw Error('Invalid pinned native review assignment');
   if(!Object.hasOwn(value.files||{},path.join(root,'.specflow/adapter-routing.yml')))throw Error('Review assignment belongs to another repository');
   for(const [file,hash]of Object.entries(value.files)) if(fileHash(file)!==hash)throw Error(`Pinned review assignment changed: ${file}; retain this run and rebind/review current policy in a linked scope`);
   const current=require('./vendor/js-yaml/js-yaml.cjs').load(fs.readFileSync(path.join(root,'.specflow/adapter-routing.yml'),'utf8'));
@@ -57,12 +57,13 @@ function bind(root,file,sourceRoot) {
 }
 // Only the owning in-process native transport issues this handle, after native
 // content receipts and snapshot validation. JSON and simulated invocations cannot.
+function runtimeExe(runtime){return runtime==='codex'?'codex':runtime==='antigravity'?'agy':'claude';}
 function invoke(assignment,exe,args,options){
-  if(!trusted(assignment)||exe!==(assignment.runtime==='codex'?'codex':'claude'))throw Error('Trusted host transport required');
+  if(!trusted(assignment)||exe!==runtimeExe(assignment.runtime))throw Error('Trusted host transport required');
   if(options?.env?.SPECFLOW_DUO_REVIEWER!=='1'||!options.cwd)throw Error('Owning review invocation required');
   const requestFile=path.join(options.cwd,'request.json'),requestHash=fileHash(requestFile),request=JSON.parse(fs.readFileSync(requestFile,'utf8'));
   if(request.review_method!=='fresh-native'||request.review_purpose!=='preparation')throw Error('Owning review invocation requires the pinned fresh-native preparation purpose');
-  const transportBuilder=assignment.runtime==='codex'?'claude-code':'codex';
+  const transportBuilder=assignment.runtime==='codex'?'claude-code':assignment.runtime==='antigravity'?'antigravity':'codex';
   const model=assignment.reviewer_model||request.context?.specification?.reviewerModel||null;
   const expected=require('./duo-build.cjs').invocation(transportBuilder,options.cwd,request.github,model);
   if(assignment.grant_sha256){
@@ -78,15 +79,23 @@ function invoke(assignment,exe,args,options){
     if(model)expected.args.push('--model',model);
   }
   if(JSON.stringify(args)!==JSON.stringify(expected.args)||Object.entries(expected.env).some(([k,v])=>options.env[k]!==v))throw Error('Native proof requires the canonical fresh read-only review invocation');
-  const result=require('child_process').spawnSync(exe,args,{encoding:'utf8',maxBuffer:32*1024*1024,...options});
+  const spawnOpts=exe==='agy'?{...options,input:undefined,stdio:['ignore','pipe','pipe']}:options;
+  const result=require('child_process').spawnSync(exe,args,{encoding:'utf8',maxBuffer:32*1024*1024,...spawnOpts});
   if(result.error||result.status!==0)throw Error(`${exe}: ${result.error?.message||result.stderr||result.stdout||`exit ${result.status}`}`);
   const raw=result.stdout||'';let events=[],response=null;
   try{
     events=raw.trim().split('\n').filter(Boolean).map(JSON.parse);
-    const wrapper=events.findLast(e=>e.type==='result'||e.structured_output);
-    response=exe==='claude'?(wrapper?.structured_output||JSON.parse(wrapper?.result)):JSON.parse(fs.readFileSync(path.join(options.cwd,'response.json'),'utf8'));
+    if(exe==='agy'){
+      const agyResult=events.findLast(e=>e.event==='result')?.result;
+      if(agyResult?.status==='SUCCESS')response=agyResult.structured_output||(agyResult.response?JSON.parse(agyResult.response):null);
+    }else{
+      const wrapper=events.findLast(e=>e.type==='result'||e.structured_output);
+      response=exe==='claude'?(wrapper?.structured_output||JSON.parse(wrapper?.result)):JSON.parse(fs.readFileSync(path.join(options.cwd,'response.json'),'utf8'));
+    }
   }catch{/* The owning protocol validator reports malformed native output. */}
-  const served=assignment.grant_sha256 ? require('./managed-codex.cjs').identity(events,model) : events.find(e=>e.type==='system'&&e.model)?.model||events.find(e=>e.message?.model)?.message.model||events.find(e=>e.model)?.model;
+  const initModel=exe==='agy'?events.find(e=>e.event==='init')?.init?.model||null:null;
+  if(exe==='agy'&&model&&initModel&&initModel!==model)throw Error('Antigravity init model does not match requested reviewer model');
+  const served=assignment.grant_sha256 ? require('./managed-codex.cjs').identity(events,model) : exe==='agy' ? initModel : events.find(e=>e.type==='system'&&e.model)?.model||events.find(e=>e.message?.model)?.message.model||events.find(e=>e.model)?.model;
   const handle=Object.freeze({});nativeCalls.set(handle,{assignment:digest(assignment),provider:exe,raw:sha(raw),events,response,request,requestHash,requestFile,model:served||model});
   return {raw:result.stdout||'',stderr:result.stderr||'',handle};
 }
@@ -99,5 +108,5 @@ function executed(reservation,assignment,call,_callerEvents,round,request) {
   if(!native.response?.outcome)throw Error('Native peer outcome unavailable');
   const handle=Object.freeze({});proofs.set(handle,{reservation:reservation.id,assignment:digest(assignment),provider:native.provider,model:native.model,outcome:native.response.outcome});return handle;
 }
-function owns(handle,reservation,report){const p=proofs.get(handle);return !!p&&p.reservation===reservation.id&&p.assignment===digest(reservation.reviewAssignment)&&p.provider===(reservation.reviewAssignment.runtime==='codex'?'codex':'claude')&&p.provider===report?.identity?.provider&&p.model===report?.identity?.model&&p.outcome===report?.nativeOutcome;}
+function owns(handle,reservation,report){const p=proofs.get(handle);return !!p&&p.reservation===reservation.id&&p.assignment===digest(reservation.reviewAssignment)&&p.provider===runtimeExe(reservation.reviewAssignment.runtime)&&p.provider===report?.identity?.provider&&p.model===report?.identity?.model&&p.outcome===report?.nativeOutcome;}
 module.exports={resolve,trusted,restore,validate,match,bind,invoke,executed,owns,digest};

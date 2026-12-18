@@ -126,6 +126,29 @@ function collect(events, round, allowed, { coverage = false } = {}) {
         }
       }
     }
+    const su = event.event === 'step_update' ? event.step_update : null;
+    if (su && su.state === 'DONE' && su.step_type === 'tool' && su.tool_name === 'read_file' && !su.error) {
+      const target = su.tool_info?.parameters?.Path;
+      const out = typeof su.tool_info?.output === 'string' ? su.tool_info.output.trim() : '';
+      const summary = /^(\d+)\s+lines?,\s+(\d+)\s+bytes?$/.exec(out);
+      if (typeof target === 'string' && summary) {
+        const name = relative(target);
+        if (allow.has(name) && name !== '..' && !name.startsWith('../') && !path.isAbsolute(name)) {
+          try {
+            const fullPath = path.join(round, name);
+            const rawBytes = fs.readFileSync(fullPath);
+            const reportedBytes = Number(summary[2]);
+            const start = Number(su.tool_info.parameters.StartLine || 1);
+            const end = su.tool_info.parameters.EndLine ? Number(su.tool_info.parameters.EndLine) : Infinity;
+            const validSize = rawBytes.length === 0 ? reportedBytes === 0 : reportedBytes > 0 && reportedBytes <= rawBytes.length;
+            if (validSize) {
+              const isFull = !su.tool_info.parameters.StartLine && !su.tool_info.parameters.EndLine && reportedBytes === rawBytes.length;
+              add(target, 'read_file', `step-${su.step_index}`, isFull ? 'full' : 'partial', rawBytes, isFull ? [] : [[start, end]]);
+            }
+          } catch { /* Missing or unreadable frozen file earns no receipt. */ }
+        }
+      }
+    }
     const item = event.item;
     if (event.type !== 'item.completed' || item?.type !== 'command_execution' || item.status !== 'completed' || item.exit_code !== 0 || typeof item.aggregated_output !== 'string') continue;
     const read = commandRead(item.command); if (!read) continue;

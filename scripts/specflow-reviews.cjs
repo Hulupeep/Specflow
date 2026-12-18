@@ -66,7 +66,7 @@ function extendLimits(root, record, tier, input) {
 }
 function begin(root, record, tier, builder, {criteria = [], ownerRun = null, evidenceFingerprint = null, reviewAssignment = null, indexedReview = false, executionEvidence = [], sourceFingerprint = null, snapshotFingerprint = null, batchCriteria = [], escalationResponse = null} = {}) {
   if (!['contracted', 'build-ready'].includes(tier)) throw Error('Thin work has no automatic adversary or pre-flight round');
-  if (!['codex', 'claude-code'].includes(builder)) throw Error('Unknown review builder');
+  if (!['codex', 'claude-code', 'antigravity'].includes(builder)) throw Error('Unknown review builder');
   if(reviewAssignment){
     if(!assignments.trusted(reviewAssignment)||reviewAssignment.runtime!==builder)throw Error('Trusted selected native review assignment required');
     assignments.validate(root,reviewAssignment);assignments.match(record,reviewAssignment);
@@ -225,7 +225,12 @@ function complete(root, reservation, report) {
         result.protocolErrors.push('Fresh-native requires owning native content execution for preparation, not a caller or advisory receipt');
         result.errors.push(result.protocolErrors.at(-1));
       }
-      if(report.identity?.family!==(round.reviewAssignment.runtime==='codex'?'gpt':'claude')){result.protocolErrors.push('Native reviewer does not match selected host');result.errors.push(result.protocolErrors.at(-1));}
+      const expectedFamily = round.reviewAssignment.runtime === 'codex'
+        ? 'gpt'
+        : round.reviewAssignment.runtime === 'antigravity'
+          ? (/^claude/.test(round.reviewAssignment.reviewer_model || '') ? 'claude' : /^gemini/.test(round.reviewAssignment.reviewer_model || '') ? 'gemini' : 'gpt')
+          : 'claude';
+      if(report.identity?.family!==expectedFamily){result.protocolErrors.push('Native reviewer does not match selected host');result.errors.push(result.protocolErrors.at(-1));}
     }else if (report.identity?.family === (round.builder === 'codex' ? 'gpt' : 'claude')) {result.protocolErrors.push('Required independent peer uses the builder model family');result.errors.push('Required independent peer uses the builder model family');}
     if ((report.verifiedCriteria || []).some(id=>!(round.criteria || []).includes(id))) {result.protocolErrors.push('Verified criterion is not in the reserved acceptance index');result.errors.push('Verified criterion is not in the reserved acceptance index');}
     if ((report.gates || []).some(g=>!(round.gateIds || []).includes(g.id))) {result.protocolErrors.push('Reported gate is not in the reserved required gates');result.errors.push('Reported gate is not in the reserved required gates');}
