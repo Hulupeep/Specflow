@@ -400,3 +400,39 @@ Role coverage and route integrity are validated against the actual loop stages
 before a managed provider is invoked. Mechanical gates need no model route. The
 critic policy exists independently of an implementation review rail; #54 adds the
 actual `5_review` rail. No dead `feature-build.review` route is shipped.
+
+## Select account-visible Codex models for managed roles
+
+The discovery service in HeyStax #1609 can identify a new model. A listing
+on another provider does not establish access on a Codex account. Specflow
+uses the current Codex home's local model cache to check the exact IDs and
+supported effort levels. Refresh the catalogue through signed-in Codex when
+an account changes. Check the fetch date in the list. These commands do not
+make model calls, test quality, approve spending, or change account billing.
+
+    specflow models list
+    specflow models select --planner gpt-6.3-astra --implementer gpt-6.2-sol --reviewer gpt-6-sol
+
+Run in a dedicated project checkout with the Codex runtime installed, or
+supply `--target DIR` to select. The example uses three IDs. All three may
+also be the same. The first call previews a replacement. Review any local
+customizations first. Repeat the selection with `--apply --expect-profile SHA256`
+using the preview's previous_sha256. Preserve a copy of custom routing in
+version control before applying. Review both `.specflow/adapter-routing.yml`
+and `.specflow/install-state.yml` together.
+
+Only model IDs are selectable. The shipped template controls planner xhigh,
+implementation medium, reviewer high, tools, permissions and confirmation.
+The selected managed profile is reconstructed from that template during
+verification. A changed sandbox or command cannot become trusted by editing
+the stored digest. An install without a selected profile retains existing
+behaviour. Recheck a selection when upgrading the underlying kit. A listener
+also needs the new reviewed profile fingerprint before the project changes
+are rolled out. Keep that approval outside the project.
+
+After selection, use `specflow review bind RECORD.json` in the same project.
+Rebinding a changed assignment invalidates old readiness. Review assignments
+belong to the checkout where they were issued. Run the required gates and
+fresh independent review there. Binding alone never proves review, actual
+serving identity or build readiness. If a selected ID disappears from the
+account, review selection again instead of silently substituting a model.

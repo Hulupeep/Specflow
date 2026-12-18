@@ -240,6 +240,14 @@ function installRuntimeRouting(options = {}) {
   const activeHash = activeExists ? sha256(fs.readFileSync(activePath)) : null;
   const replace = options.replaceRouting === true;
 
+  // Preserve explicit role selections on a routine refresh. Never silently
+  // revert to the old default or bless a locally edited selection.
+  if (!replace && priorRouting?.selection && runtime === 'codex' && priorRouting.runtime === runtime) {
+    const current = verifyRuntimeRouting({targetRoot, sourceRoot});
+    if (!current.ok || current.status !== 'ok') throw Error('Review the pinned model selection before updating routing');
+    return {status:'refreshed', runtime, routing_path:activePath, state_path:statePath, state:priorState};
+  }
+
   let custom = false;
   let legacy = false;
   if (activeExists && !replace) {
@@ -311,6 +319,17 @@ function verifyRuntimeRouting(options = {}) {
     || state.specflow_version !== packageVersion(sourceRoot)) {
     return routingRequired('outdated_install', routing.runtime, 'routing template or install state differs from the shipped Specflow version');
   }
+  if (Object.hasOwn(routing,'selection')) {
+    try {
+      if (routing.runtime !== 'codex' || routing.managed !== true) throw Error('Invalid managed selection');
+      const models = require('./managed-models.cjs');
+      const expected = models.render(fs.readFileSync(shippedTemplate), routing.selection,
+        options.checkAccount ? models.catalogue() : null);
+      if (sha256(expected) !== actualHash) throw Error('Selected routing differs from the trusted role template');
+    } catch (error) {
+      return routingRequired('invalid_selection',routing.runtime,error.message);
+    }
+  }
   let selector = null;
   if (options.verifySkills) {
     selector = verifyInstalledSelectorSkills(sourceRoot, targetRoot, routing.runtime);
@@ -320,6 +339,7 @@ function verifyRuntimeRouting(options = {}) {
     ok: true,
     status: routing.managed ? 'ok' : 'custom_routing_preserved',
     runtime: routing.runtime,
+    ...(routing.selection ? {selection:routing.selection} : {}),
     selector_sha256: selector?.selector_sha256 || null,
     provider_invoked: false,
   };

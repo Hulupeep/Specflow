@@ -27,6 +27,11 @@ function normalizeShellScripts(root) {
 }
 
 const COMMANDS = {
+  models: {
+    usage: 'specflow models list | select --planner ID --implementer ID --reviewer ID [--target DIR] [--apply --expect-profile SHA256]',
+    desc: 'Preview account-visible Codex choices or apply a reviewed managed selection',
+    run: args => { process.exitCode = require('../scripts/managed-models.cjs').cli(args, SPECFLOW_ROOT); },
+  },
   doctor: {
     usage: 'specflow doctor [target-dir] [--json]',
     desc: 'Read-only local installation, ownership, runtime and gate-capability diagnostics',

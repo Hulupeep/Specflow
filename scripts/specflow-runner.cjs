@@ -2953,6 +2953,7 @@ function cli(argv = process.argv.slice(2)) {
           sourceRoot: resolve(__dirname, '..'),
           targetRoot: process.cwd(),
           runtime: opts.runtime || process.env.SPECFLOW_RUNTIME,
+          checkAccount: true,
           verifySkills: true,
         });
         if (!readiness.ok) result = readiness;

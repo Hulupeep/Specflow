@@ -492,7 +492,7 @@ function remoteBranch(root) {
     return { branch, remote_head: head, ...(head ? { remote_head_observed_at: new Date().toISOString() } : {}) };
   } catch { return { branch, remote_head: null }; }
 }
-function invocation(builder,dir,github=null,reviewerModel=null,{purpose='duo',outputSchema=schema}={}){return require('./readonly-review.cjs').invocation(peer(builder),dir,github,reviewerModel,{purpose,outputSchema});}
+function invocation(builder,dir,github=null,reviewerModel=null,{purpose='duo',outputSchema=schema,reviewerEffort}={}){return require('./readonly-review.cjs').invocation(peer(builder),dir,github,reviewerModel,{purpose,outputSchema,reviewerEffort});}
 
 // Root review artifacts can be very large: request.json carries a per-file hash
 // listing and manifest.json is one. A peer that reads them whole, or several
@@ -1139,7 +1139,7 @@ function reviewLocked(root, dir, state, batch, invoke) {
     if (fingerprint(root, extras) !== before) throw Error('Source changed while snapshot was captured');
     const requestedModel=assignment?.reviewer_model || state.context.specification?.reviewerModel || null;
     if(state.context.specification?.targetTier && transportBuilder==='claude-code' && invoke===command && !requestedModel) throw Error('Scoped Codex review requires specification.reviewerModel: select the already approved model explicitly so CLI identity is auditable; no review allowance was consumed');
-    const spec = invocation(transportBuilder, round, github, requestedModel);
+    const spec = invocation(transportBuilder, round, github, requestedModel, {reviewerEffort: assignment?.reviewer_effort});
     if(spec.exe==='codex')write(path.join(round,'schema.json'),providerSchema(reviewSchema,'codex'));
     if(assignment && spec.exe==='claude' && requestedModel)spec.args.push('--model',requestedModel);
     if (spec.env.XDG_CACHE_HOME) fs.mkdirSync(path.join(spec.env.XDG_CACHE_HOME, 'gh'), { recursive: true });

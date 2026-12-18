@@ -18,20 +18,32 @@ function projectPolicy(record){
 function resolve(root,record,sourceRoot=path.resolve(__dirname,'..')) {
   projectPolicy(record);
   const routing=require(path.join(sourceRoot,'scripts/runtime-routing.cjs'));
-  const verified=routing.verifyRuntimeRouting({targetRoot:root,sourceRoot});
+  const verified=routing.verifyRuntimeRouting({targetRoot:root,sourceRoot,checkAccount:true});
   if(!verified.ok)throw Error(verified.error);
   if(verified.status!=='ok')throw Error('Custom routing is preserved; fresh-native requires a verified managed assignment');
   const yaml=require('./vendor/js-yaml/js-yaml.cjs');
   const active=path.join(root,'.specflow/adapter-routing.yml'), p=yaml.load(fs.readFileSync(active,'utf8'));
-  if(fileHash(active)!==fileHash(path.join(sourceRoot,'templates/adapter-policies',routing.RUNTIMES[verified.runtime])))throw Error('Managed active profile differs from the trusted shipped assignment');
+  const shipped=path.join(sourceRoot,'templates/adapter-policies',routing.RUNTIMES[verified.runtime]);
+  const expected=verified.selection
+    ? require('./managed-models.cjs').render(fs.readFileSync(shipped),verified.selection)
+    : fs.readFileSync(shipped);
+  if(fileHash(active)!==sha(expected))throw Error('Managed active profile differs from the trusted shipped assignment');
   const r=p.routing_profile.normal_review, policy=p.policies[r.policy].adapter_policy;
   if(policy.role!=='verifier'||policy.session_id)throw Error('Fresh-native requires a fresh critic policy');
   const files=[active,path.join(root,'.specflow/install-state.yml'),path.join(sourceRoot,'templates/adapter-policies',routing.RUNTIMES[verified.runtime])];
-  const value={version:1,method:'fresh-native',purpose:'preparation',runtime:verified.runtime,profile_id:p.routing_profile.id,profile_sha256:fileHash(active),policy_id:r.policy,policy_sha256:digest(policy),reviewer_model:policy.requested_model||policy.model||null,files:Object.fromEntries(files.map(f=>[f,fileHash(f)]))};
+  const value={version:1,method:'fresh-native',purpose:'preparation',runtime:verified.runtime,profile_id:p.routing_profile.id,profile_sha256:fileHash(active),policy_id:r.policy,policy_sha256:digest(policy),...(verified.selection ? {reviewer_effort:policy.effort} : {}),reviewer_model:policy.requested_model||policy.model||null,files:Object.fromEntries(files.map(f=>[f,fileHash(f)]))};
   issued.add(value);return Object.freeze(value);
 }
 function trusted(value){return issued.has(value);}
-function restore(root,value){validate(root,value);const copy=Object.freeze(structuredClone(value));issued.add(copy);return copy;}
+function restore(root,value){
+  validate(root,value);
+  if(value.profile_id==='codex-managed-selection'){
+    const current=resolve(root,{});
+    if(digest(current)!==digest(value))throw Error('Selected review assignment changed; rebind before review');
+    return current;
+  }
+  const copy=Object.freeze(structuredClone(value));issued.add(copy);return copy;
+}
 function validate(root,value) {
   if(value?.version!==1||value.method!=='fresh-native'||value.purpose!=='preparation'||!['codex','claude-code'].includes(value.runtime))throw Error('Invalid pinned native review assignment');
   if(!Object.hasOwn(value.files||{},path.join(root,'.specflow/adapter-routing.yml')))throw Error('Review assignment belongs to another repository');
@@ -54,7 +66,7 @@ function invoke(assignment,exe,args,options){
   if(request.review_method!=='fresh-native'||request.review_purpose!=='preparation')throw Error('Owning review invocation requires the pinned fresh-native preparation purpose');
   const transportBuilder=assignment.runtime==='codex'?'claude-code':'codex';
   const model=assignment.reviewer_model||request.context?.specification?.reviewerModel||null;
-  const expected=require('./duo-build.cjs').invocation(transportBuilder,options.cwd,request.github,model);
+  const expected=require('./duo-build.cjs').invocation(transportBuilder,options.cwd,request.github,model,{reviewerEffort:assignment.reviewer_effort});
   if(exe==='claude'){
     expected.args[expected.args.indexOf('--json-schema')+1]=JSON.stringify(JSON.parse(fs.readFileSync(path.join(options.cwd,'schema.json'),'utf8')));
     if(model)expected.args.push('--model',model);
