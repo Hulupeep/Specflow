@@ -178,6 +178,23 @@ test('unknown or changed served model cannot become acceptance evidence', () => 
   ])
     expect(() => managed.identity(rows, astra)).toThrow(/identity/);
 });
+test('request and session metadata alone cannot prove a served model', () => {
+  for (const event of [
+    { type: 'session.configured', model: astra },
+    { type: 'turn.started', model_id: astra },
+    { type: 'thread.started', modelId: astra },
+    { type: 'turn_context', model: astra },
+    { type: 'item.completed', message: { model: astra } },
+  ]) {
+    expect(() => managed.identity([event, { type: 'turn.completed' }], astra)).toThrow(/identity/);
+  }
+});
+test('completed provider responses must agree with the requested model', () => {
+  const response = { type: 'response.completed', response: { status: 'completed', model: astra } };
+  expect(managed.identity([response], astra)).toBe(astra);
+  expect(() => managed.identity([response], sol)).toThrow(/identity/);
+  expect(() => managed.identity([{...response, response: {status: 'failed', model: astra}}], astra)).toThrow(/identity/);
+});
 test('stale grant and tampering stop re-entry', () => {
   install();
   const prior = fs.readFileSync(active, 'utf8');

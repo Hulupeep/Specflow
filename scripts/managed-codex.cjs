@@ -150,6 +150,14 @@ function identity(events, requested) {
     )
   )
     throw Error('Failed or substituted Codex execution cannot prove model identity');
+  // A session or request can echo the preference without serving a turn.
+  // Keep checking conflicting metadata, but require positive completion evidence.
+  const confirmed = events.some((e) =>
+    (e.type === 'turn.completed' &&
+      [e.effective_model, e.actual_model, e.model].includes(requested)) ||
+    (e.type === 'response.completed' && e.response?.status === 'completed' &&
+      e.response.model === requested)
+  );
   const models = events
     .flatMap((e) => [
       e.effective_model,
@@ -161,7 +169,7 @@ function identity(events, requested) {
       e.message?.model,
     ])
     .filter((x) => x != null);
-  if (!models.length || models.some((m) => m !== requested))
+  if (!requested || !confirmed || !models.length || models.some((m) => m !== requested))
     throw Error('Missing or conflicting effective Codex model identity');
   return requested;
 }
