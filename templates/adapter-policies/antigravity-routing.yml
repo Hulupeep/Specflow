@@ -59,8 +59,8 @@ policies:
         - '--no-server'
         - '--output-format'
         - stream-json
-      model: claude-sonnet-5-5-high
-      requested_model: claude-sonnet-5-5-high
+      model: gemini-4-neon-high
+      requested_model: gemini-4-neon-high
       billing: subscription
       cost: unknown
       timeout_seconds: 1800

@@ -44,7 +44,7 @@ describe('Antigravity fresh-native reviewer contract', () => {
       expect(assignment.method).toBe('fresh-native');
       expect(assignment.runtime).toBe('antigravity');
       expect(assignment.policy_id).toBe('agy-reviewer');
-      expect(assignment.reviewer_model).toBe('claude-sonnet-5-5-high');
+      expect(assignment.reviewer_model).toBe('gemini-4-neon-high');
       expect(reviewAssignment.validate(target, assignment)).toEqual(assignment);
     } finally {
       fs.rmSync(target, { recursive: true, force: true });
