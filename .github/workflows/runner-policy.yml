@@ -1,0 +1,29 @@
+name: Runner policy
+
+# Owner rule (Colm, 19 Dec 2026): CI runs on Sengi first, then local
+# self-hosted runners, never on GitHub-hosted runners by default.
+# This check fails a PR that adds or changes a job whose runs-on would
+# default to a GitHub-hosted image.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/**'
+      - '.github/ci/check-runners.py'
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/**'
+      - '.github/ci/check-runners.py'
+permissions:
+  contents: read
+jobs:
+  runner-policy:
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || vars.SENGI_ENABLED == 'false' && 'ubuntu-latest' || fromJSON(vars.SENGI_RUNS_ON || '["sengi-basic-2-ubuntu-2404"]') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Every job routes to Sengi or self-hosted
+        run: python3 .github/ci/check-runners.py .
+      - name: Record runner
+        if: always()
+        run: echo "Runner \`$RUNNER_NAME\` · environment \`$RUNNER_ENVIRONMENT\`" >> "$GITHUB_STEP_SUMMARY"

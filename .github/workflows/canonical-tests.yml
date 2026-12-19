@@ -11,7 +11,7 @@ concurrency:
 jobs:
   canonical-tests:
     name: canonical-tests
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-24.04' || vars.SENGI_ENABLED == 'false' && 'ubuntu-24.04' || fromJSON(vars.SENGI_RUNS_ON || '["sengi-basic-2-ubuntu-2404"]') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
