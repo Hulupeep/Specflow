@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.12.3 (candidate)
+## 0.12.4
+
+- Antigravity reviewers: a 0-byte `read_file` receipt counts as a real read, and `specflow doctor` checks the Antigravity runtime. (#361)
+- Review assignment compares the request binding canonically, so a different `requestText` key order no longer breaks the match. (#361)
+
+## 0.12.3
 
 - Duo preparation reviews with an explicit `preparationCriteria` index request a disposition
   for each retained open finding. Closing a finding requires a citation to submitted evidence
